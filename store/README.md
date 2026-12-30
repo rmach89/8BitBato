@@ -1,27 +1,18 @@
-# For the BUA and SBUA app lists
+# For BUA and SBUA
 
-The installer and uninstaller ask nothing, end with an error code when they fail, and never stop EmulationStation
-themselves. A copy installed from a store is marked in `managed-by`, and the app then leaves updating to that store.
+    python3 store/add_to_store.py <checkout of BUA or SBUA>
 
-**SBUA** compares the date of the script its list points at, so point it straight at this repository. `install.sh`
-changes with every version.
+adds the app to that store, ready to look over and send as a pull request. Use an up-to-date checkout: it needs the
+updater both stores got in December 2026 (`app/updater/`).
 
-```json
-{
-  "name": "8BitBato",
-  "description": "Settings and fixes for 8BitDo keyboards, mice and controllers.",
-  "categories": ["Utilities"],
-  "install": "curl -L https://raw.githubusercontent.com/rmach89/8BitBato/main/install.sh | bash",
-  "uninstall": "curl -Ls https://raw.githubusercontent.com/rmach89/8BitBato/main/uninstall.sh | bash",
-  "added": "YYYY-MM-DD"
-}
-```
+How it follows their rules:
 
-**BUA** compares GitHub releases, which it finds through the installers in its own repository. Copy `8bitbato.sh` and
-`8bitbato_uninstall.sh` to an `8bitbato/` folder there and use the same entry with these two lines, in both
-`app/apps_x86.json` and `app/apps_arm64.json`:
-
-```json
-  "install": "curl -L https://github.com/batocera-unofficial-addons/batocera-unofficial-addons/raw/refs/heads/main/8bitbato/8bitbato.sh | bash",
-  "uninstall": "curl -Ls https://github.com/batocera-unofficial-addons/batocera-unofficial-addons/raw/refs/heads/main/8bitbato/8bitbato_uninstall.sh | bash",
-```
+- **App list** (`app/apps_x86.json`, and `app/apps_arm64.json` in BUA): name, description, a category both stores have,
+  installer and uninstaller. SBUA also wants the date it was added.
+- **Updates** (`app/updater/sources.json`): `github rmach89/8BitBato`, the latest release. Each new `VERSION` here makes
+  a release, and the store then offers it by itself. Nothing in the store has to change.
+- **The installer** asks nothing, ends with an error code when it fails, keeps settings when run again, and never
+  touches `custom.sh` or stops EmulationStation itself.
+- **The uninstaller** removes the add-on, its service, and its F1 and Ports entries.
+- A copy from a store is marked in `managed-by`. The app still looks for new versions when it opens, but sends you to
+  that store instead of updating itself.

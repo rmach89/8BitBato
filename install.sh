@@ -4,7 +4,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/rmach89/8BitBato/main/install.sh | bash
 # or, from an unzipped copy:  bash install.sh
 # It asks nothing, and ends with an error code when it fails, so BUA and SBUA can run it too.
-VERSION="0.4.0"  # the app and the stores read this to see if there is an update
+VERSION="0.4.1"  # the app and the stores read this to see if there is an update
 USERDATA="${USERDATA:-/userdata}"
 PACKAGE="${PACKAGE_URL:-https://codeload.github.com/rmach89/8BitBato/tar.gz/refs/heads/main}"
 DEST="$USERDATA/system/add-ons/8BitBato"
@@ -91,7 +91,7 @@ main() {
     cp "$here/LICENSE" "$here/uninstall.sh" "$DEST.new/"
     chmod +x "$DEST.new/8bitbato" "$DEST.new"/links/*
     # Installed from a store: that store updates and removes it, and the app leaves it to that.
-    store="$(store_name)"
+    store="${EIGHTBITBATO_STORE:-$(store_name)}"
     if [[ -n "$store" ]]; then echo "$store" > "$DEST.new/managed-by"; fi
     rm -rf "$DEST"
     mv "$DEST.new" "$DEST"
