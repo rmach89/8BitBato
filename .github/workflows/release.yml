@@ -1,0 +1,27 @@
+name: Test and release
+
+# Runs the tests on every push. When install.sh on main has a new VERSION, it also makes a release
+# with that number, which is what BUA's Updater looks at.
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: pip install pygame==2.6.1
+      - run: python3 -m unittest discover -s tests
+      - run: bash tests/test_install.sh
+      - name: Release a new version
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v$(sed -n 's/^VERSION="\([0-9.]*\)".*/\1/p' install.sh)"
+          gh release view "$tag" >/dev/null 2>&1 \
+            || gh release create "$tag" install.sh uninstall.sh --target "$GITHUB_SHA" --title "8BitBato $tag" --generate-notes

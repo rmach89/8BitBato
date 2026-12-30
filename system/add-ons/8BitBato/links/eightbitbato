@@ -1,0 +1,34 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# 8BitBato's Batocera service (service names can't start with a digit).
+#  - Links the F1 shortcut and the 8bitbato command into /usr, which is rebuilt at every boot.
+#  - Gives 8BitDo controllers the right profile when they connect.
+# It never touches the keyboard or mouse.
+USERDATA="${USERDATA:-/userdata}"
+APP="$USERDATA/system/add-ons/8BitBato"
+MENU="${APPS_SYS:-/usr/share/applications}/8bitbato.desktop"
+COMMAND="${BIN_SYS:-/usr/bin}/8bitbato"
+PID="${RUN_DIR:-/var/run}/eightbitbato.pid"
+LOG="${LOG_DIR:-/var/log}/eightbitbato.log"
+
+running() { [[ -f "$PID" ]] && tr '\0' ' ' < "/proc/$(cat "$PID")/cmdline" 2>/dev/null | grep -q "8bitbato controllers watch"; }
+link() { if [[ -L "$2" || ! -e "$2" ]]; then ln -sfn "$1" "$2"; fi; }  # never over a real file
+unlink_ours() { if [[ -L "$1" && "$(readlink "$1")" == "$APP"/* ]]; then rm -f "$1"; fi; }
+
+case "${1:-start}" in
+    start)
+        link "$APP/links/8bitbato.desktop" "$MENU"
+        link "$APP/8bitbato" "$COMMAND"
+        running && exit 0
+        python3 "$APP/8bitbato" controllers watch > "$LOG" 2>&1 < /dev/null &
+        echo $! > "$PID"
+        ;;
+    stop)
+        running && kill "$(cat "$PID")"
+        rm -f "$PID"
+        unlink_ours "$MENU"
+        unlink_ours "$COMMAND"
+        ;;
+    status) if running; then echo started; else echo stopped; fi ;;
+esac
+exit 0
