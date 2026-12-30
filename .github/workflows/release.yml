@@ -14,6 +14,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"  # pygame 2.6.1 has no build for newer ones
       - run: pip install pygame==2.6.1
       - run: python3 -m unittest discover -s tests
       - run: bash tests/test_install.sh
