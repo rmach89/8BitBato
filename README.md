@@ -1,5 +1,7 @@
 # 8BitBato for Batocera
 
+<img src="system/add-ons/8BitBato/assets/icon.png" alt="8BitBato icon" width="160">
+
 One app for 8BitDo gear on Batocera, without Windows: settings for the **Retro Mechanical Keyboard** (87 keys: C64, N,
 Fami, M and Xbox editions), the **Retro R8 Mouse** and the **Pro 2**, firmware updates for some older controllers, and
 fixes for **8BitDo controllers** that Batocera gets wrong.

@@ -571,6 +571,7 @@ class Window(unittest.TestCase):
         deadline = time.monotonic() + 10
         while self.app.service.updater.busy and time.monotonic() < deadline:
             self.app.step()
+            time.sleep(0.005)  # like the real window; without it the update's thread hardly gets a turn
         self.app.step()
 
     def test_controller_settings(self):
