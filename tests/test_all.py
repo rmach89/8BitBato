@@ -287,7 +287,7 @@ class Firmware(unittest.TestCase):
         self.assertEqual(self.usb.boot.parts, [])
 
     def later(self):
-        threading.Timer(0.05, self.usb.ready.set).start()
+        self.usb.arrives = 3  # the first look must still find nothing
 
     def test_other_version_or_port(self):
         self.go(self.updater.look)
@@ -602,7 +602,7 @@ class Window(unittest.TestCase):
         self.choose("Firmware")
         self.wait()
         self.choose("Update to 6.02")
-        threading.Timer(0.1, self.demo.usb.ready.set).start()
+        self.demo.usb.arrives = 3
         self.choose("Update")
         self.wait()
         self.assertEqual(self.demo.usb.boot.done, 2)

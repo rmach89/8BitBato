@@ -242,6 +242,7 @@ class SimUsb:
         self.blob = b"".join(struct.pack("<7I", 602, a, n, 0, 0, 0, 0) + bytes(i % 251 for i in range(n))
                              for a, n in ((0x8003400, 6400), (0x1018000, 1000)))
         self.ready = threading.Event()  # set: the person did the button combination
+        self.arrives = None  # or by itself, after being looked for this many times
         self.pending_file = Path(folder or tempfile.mkdtemp(prefix="8bitbato-demo-")) / "pending.json"
 
     def connected(self):
@@ -249,6 +250,11 @@ class SimUsb:
                                                firmware.Connected("1-3", firmware.RELEASES[1], 201)]
 
     def in_update_mode(self):
+        if self.arrives is not None:
+            self.arrives -= 1
+            if self.arrives <= 0:
+                self.arrives = None
+                self.ready.set()
         return [self.boot_port] if self.ready.is_set() else []
 
     def fetch(self, release):
@@ -320,6 +326,7 @@ class Demo:
         self.controllers = DemoControllers()
         self.options = DemoOptions()
         self.usb = SimUsb()
+        self.usb.arrives = 250
         self.devices = {"keyboard": SimKeyboard(), "mouse": SimMouse(), "pad": SimPad()}
 
     def discover(self) -> list[Found]:
