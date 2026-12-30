@@ -25,6 +25,7 @@ UP = 0x01
 MOD_DOWN = 0x83
 MOD_UP = 0x03
 
+MOUSE_TYPE = 0x01
 KEY_TYPE = 0x07
 MEDIA_TYPE = 0x0C
 MAX_STEPS = 200
@@ -51,7 +52,7 @@ class MacroEvent:
 
 @dataclass(frozen=True)
 class Binding:
-    kind: str  # "key", "media", "macro", "off", or "opaque"
+    kind: str  # "key", "media", "mouse", "macro", "off", or "opaque"
     mod: int = 0
     usage: int = 0
     macro_name: str = ""
@@ -60,7 +61,7 @@ class Binding:
     type_code: int = KEY_TYPE
 
     def summary(self) -> str:
-        from .keys import MEDIA_SHORT, usage_short
+        from .keys import MEDIA_SHORT, MOUSE_SHORT, usage_short
 
         if self.kind == "opaque":
             return "Other mapping"
@@ -68,6 +69,8 @@ class Binding:
             return "Off"
         if self.kind == "media":
             return MEDIA_SHORT.get(self.usage, f"{self.usage:#06x}")
+        if self.kind == "mouse":
+            return MOUSE_SHORT[self.usage]
         if self.kind == "macro":
             name = self.macro_name or "Macro"
             if self.repeats > 1:
@@ -130,6 +133,11 @@ def media_packet(source: int, usage: int) -> bytes:
     return SET_KEY_PREFIX + bytes((source & 0xFF, MEDIA_TYPE)) + struct.pack("<H", usage)
 
 
+def mouse_packet(source: int, buttons: int) -> bytes:
+    """Buttons, then movement in x and y, wheel and pan, which stay 0."""
+    return SET_KEY_PREFIX + bytes((source & 0xFF, MOUSE_TYPE, buttons, 0, 0, 0, 0))
+
+
 def reset_packet(source: int) -> bytes:
     """Map a position to itself, which removes its mapping."""
     from .keys import default_pair
@@ -145,7 +153,7 @@ def is_default(source: int, binding: Binding) -> bool:
 
 def check_binding(source: int, binding: Binding) -> None:
     """Refuse anything the keyboard is not known to accept."""
-    from .keys import SOURCE_TITLES, USAGE_LONG, is_modifier
+    from .keys import MOUSE_LONG, SOURCE_TITLES, USAGE_LONG, is_modifier
 
     if source not in SOURCE_TITLES:
         raise ProfileError(f"{source:#04x} is not a key on this keyboard.")
@@ -159,6 +167,9 @@ def check_binding(source: int, binding: Binding) -> None:
     elif binding.kind == "media":
         if not 1 <= binding.usage <= 0x3FF:
             raise ProfileError("Unknown media key.")
+    elif binding.kind == "mouse":
+        if binding.usage not in MOUSE_LONG:
+            raise ProfileError("Unknown mouse button.")
     elif binding.kind == "macro":
         encode_text(binding.macro_name)
         macro_body(binding.repeats, binding.events)
@@ -334,6 +345,8 @@ def plan_writes(old: Profile, new: Profile) -> list[tuple[bytes, bool]]:
             ops.append((key_packet(source, after.mod, after.usage), True))
         elif after.kind == "media":
             ops.append((media_packet(source, after.usage), True))
+        elif after.kind == "mouse":
+            ops.append((mouse_packet(source, after.usage), True))
         elif after.kind == "off":
             ops.append((key_packet(source, 0, 0), True))
         else:

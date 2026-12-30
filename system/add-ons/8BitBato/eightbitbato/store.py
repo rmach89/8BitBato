@@ -13,7 +13,7 @@ from . import protocol as p
 
 HOME = Path(os.environ.get("EIGHTBITBATO_DATA") or
             Path(os.environ.get("USERDATA", "/userdata")) / "system/configs/8bitbato")
-PROFILES, BACKUPS = HOME / "profiles", HOME / "backups"
+PROFILES, BACKUPS, PADS = HOME / "profiles", HOME / "backups", HOME / "controller-backups"
 KEEP_BACKUPS = 30
 DEFAULT_NAME = "Batocera"
 
@@ -61,9 +61,13 @@ def target_in(text: str) -> p.Binding:
     name = text.casefold().strip()
     if name.startswith("media:"):
         return p.Binding("media", usage=k.find(k.MEDIA_BY_NAME, name[6:]))
+    if name.startswith("mouse:"):
+        return p.Binding("mouse", usage=k.find(k.MOUSE_BY_NAME, name[6:]))
     try:
         codes = combo(text)
     except ValueError:
+        if name.endswith("click"):
+            return p.Binding("mouse", usage=k.find(k.MOUSE_BY_NAME, name))
         return p.Binding("media", usage=k.find(k.MEDIA_BY_NAME, name))
     if len(codes) == 1:
         code = codes[0]
@@ -77,6 +81,8 @@ def target_in(text: str) -> p.Binding:
 def target_out(binding: p.Binding) -> str:
     if binding.kind == "media":
         return "media:" + k.MEDIA_LONG.get(binding.usage, f"{binding.usage:#x}")
+    if binding.kind == "mouse":
+        return "mouse:" + k.MOUSE_LONG[binding.usage]
     return "+".join(k.usage_long(c) for c in (binding.mod, binding.usage) if c)
 
 
@@ -84,7 +90,7 @@ def to_json(profile: p.Profile) -> dict:
     entries = {}
     for source, b in sorted(profile.bindings.items()):
         entry: dict = {"key": k.source_title(source)}
-        if b.kind in ("key", "media"):
+        if b.kind in ("key", "media", "mouse"):
             entry["sends"] = target_out(b)
         elif b.kind == "macro":
             entry["macro"] = {"name": b.macro_name, "repeats": b.repeats, "steps": [step_out(e) for e in b.events]}
@@ -168,3 +174,25 @@ def backup(profile: p.Profile) -> Path | None:
     for old in backups()[KEEP_BACKUPS:]:
         old.unlink(missing_ok=True)
     return path
+
+
+def pad_backups(product: str) -> list[Path]:
+    return sorted(PADS.glob(f"{product}_*.bin"), reverse=True)
+
+
+def backup_pad(product: str, raw: bytes) -> None:
+    """The controller's whole record. The very first one is always kept; it is how the controller came."""
+    old = pad_backups(product)
+    if old and old[0].read_bytes() == raw:
+        return
+    PADS.mkdir(parents=True, exist_ok=True)
+    path = PADS / f"{product}_{time.strftime('%Y-%m-%d_%H-%M-%S')}.bin"
+    n = 1
+    while path.exists():
+        n += 1
+        path = PADS / f"{product}_{time.strftime('%Y-%m-%d_%H-%M-%S')}_{n}.bin"
+    temporary = path.with_suffix(".new")
+    temporary.write_bytes(raw)
+    temporary.replace(path)
+    for extra in old[KEEP_BACKUPS:-1]:
+        extra.unlink(missing_ok=True)

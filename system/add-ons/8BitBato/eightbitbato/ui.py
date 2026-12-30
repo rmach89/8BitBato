@@ -16,7 +16,8 @@ from xml.etree.ElementTree import ParseError
 os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 import pygame  # noqa: E402
 
-from . import __version__, hidraw, store  # noqa: E402
+from . import __version__, firmware, hidraw, store  # noqa: E402
+from . import padconfig as pc  # noqa: E402
 from . import keys as k  # noqa: E402
 from . import protocol as p  # noqa: E402
 from .layout import ROWS  # noqa: E402
@@ -107,12 +108,13 @@ class KeyboardScreen(Screen):
                 items.append(self.key(code, x + 90 + j * 100, 498, 92, letter, RED, PAPER))
         n = len(a.changes())
         items += [
-            Button(48, 640, 300, 56, f"Write to keyboard ({n})" if n else "Nothing to write",
+            Button(48, 640, 260, 56, f"Write to keyboard ({n})" if n else "Nothing to write",
                    a.write if n else None, GREEN if n else GREY, PAPER),
-            Button(358, 640, 200, 56, "Undo changes", a.revert if n else None, PANEL if n else GREY),
-            Button(568, 640, 300, 56, f"Name: {a.profile.name or 'none'}", lambda: a.push(NameScreen(a))),
-            Button(878, 640, 200, 56, "Profiles", lambda: a.push(ProfilesScreen(a))),
-            Button(1088, 640, 144, 56, "Quit", a.quit),
+            Button(318, 640, 170, 56, "Undo changes", a.revert if n else None, PANEL if n else GREY),
+            Button(498, 640, 240, 56, f"Name: {a.profile.name or 'none'}", lambda: a.push(NameScreen(a))),
+            Button(748, 640, 140, 56, "Profiles", lambda: a.push(ProfilesScreen(a))),
+            Button(898, 640, 210, 56, "Knob and game lock", lambda: a.push(ExtrasScreen(a))),
+            Button(1118, 640, 114, 56, "Quit", a.quit),
         ]
         return items
 
@@ -153,7 +155,7 @@ def describe(b: p.Binding) -> str:
         return "set to something this app can't show (left as it is)"
     if b.kind == "off":
         return "off"
-    return "sends " + store.target_out(b).removeprefix("media:").replace("+", " + ", 1)
+    return "sends " + store.target_out(b).removeprefix("media:").removeprefix("mouse:").replace("+", " + ", 1)
 
 
 def tabs(app, current):
@@ -234,7 +236,7 @@ class CaptureScreen(Screen):
 
 class PickScreen(Screen):
     title = "Pick a key"
-    groups = ("Media", "Letters", "Digits", "Function", "Navigation", "Typing", "Symbols", "Keypad", "Modifiers")
+    groups = ("Media", "Mouse", "Letters", "Digits", "Function", "Navigation", "Typing", "Symbols", "Keypad", "Modifiers")
 
     def __init__(self, app, target):
         super().__init__(app)
@@ -249,9 +251,11 @@ class PickScreen(Screen):
         a = self.app
         items = [Button(48, 30, 120, 46, "Back", a.pop)]
         items += grid([(g, lambda g=g: self.choose(group=g), DARK if g == self.group else PANEL,
-                        PAPER if g == self.group else INK) for g in self.groups], 48, 110, 124, 46, 9, 8, 18)
+                        PAPER if g == self.group else INK) for g in self.groups], 48, 110, 111, 46, 10, 8, 18)
         if self.group == "Media":
             keys = [(long, lambda c=c: self.target.set(p.Binding("media", usage=c))) for c, long, _s in k.MEDIA]
+        elif self.group == "Mouse":
+            keys = [(long, lambda c=c: self.target.set(p.Binding("mouse", usage=c))) for c, long, _s in k.MOUSE]
         elif self.group == "Modifiers":
             keys = [(long, lambda c=c: self.target.set(p.Binding("key", mod=c))) for c, long, _s in k.MODIFIERS]
         else:
@@ -263,7 +267,9 @@ class PickScreen(Screen):
         return items + grid([(t, f, KEY, PAPER) for t, f in keys], 48, 250, 190, 52, 6, 9, 20)
 
     def paint(self):
-        if self.group not in ("Media", "Modifiers"):
+        if self.group == "Mouse":
+            self.app.text("Nobody has reported trying these yet. The app checks that the keyboard stored it.", 48, 186, 20, INK)
+        elif self.group not in ("Media", "Modifiers"):
             self.app.text("Hold with it:", 48, 186, 22, INK)
 
 
@@ -581,6 +587,8 @@ class ControllersScreen(Screen):
                 + ("" if pairing else "Try updating Batocera first: version 44 fixed several pairing problems. ") + "Bluetooth restarts, so wireless "
                 "controllers disconnect for a moment.", "Turn off" if pairing else "Turn on",
                 lambda: self.switch(lambda: c.pairing(not pairing)))),
+            Button(832, 500, 400, 56, "Buttons, sticks, vibration", lambda: a.push(PadScreen(a))),
+            Button(832, 570, 400, 56, "Firmware", lambda: a.push(FirmwareScreen(a))),
             Button(1088, 640, 144, 56, "Quit", a.quit)]
 
     def paint(self):
@@ -597,6 +605,282 @@ class ControllersScreen(Screen):
 
     def back(self):
         self.app.quit()
+
+
+class ExtrasScreen(Screen):
+    title = "Volume knob and game lock"
+    locks = ((1, "Super key"), (2, "Alt+Tab"), (4, "Alt+F4"))
+
+    def __init__(self, app):
+        super().__init__(app)
+        self.values, self.problem = None, ""
+        self.run(app.service.extras)
+
+    def run(self, action):
+        try:
+            self.values, self.problem = action(), ""
+        except (OSError, ValueError) as exc:
+            self.values, self.problem = None, str(exc)
+        self.refresh()
+
+    def set(self, knob, lock):
+        self.run(lambda: self.app.service.set_extras(knob, lock))
+
+    def build(self):
+        items = [Button(48, 30, 120, 46, "Back", self.app.pop)]
+        if self.values is None:
+            return items + [Button(490, 420, 300, 56, "Try again", lambda: self.run(self.app.service.extras), GREEN, PAPER)]
+        knob, lock = self.values
+
+        def choice(on):
+            return (DARK, PAPER) if on else (PANEL, INK)
+        items += grid([(str(n) if n else "Off", lambda n=n: self.set(n, lock & 7), *choice(n == knob)) for n in range(6)],
+                      48, 190, 140, 56, 6)
+        return items + grid([(name, lambda bit=bit: self.set(min(knob, 5), lock & 7 ^ bit), *choice(lock & bit))
+                             for bit, name in self.locks], 48, 390, 288, 56, 3)
+
+    def paint(self):
+        a = self.app
+        if self.values is None:
+            return a.text(self.problem, W / 2, 300, 24, INK, "center", 1000)
+        a.text("How far each click of the volume knob goes", 48, 145, 24, INK)
+        a.text("Keys to block, so a game isn't interrupted (dark means blocked)", 48, 345, 24, INK)
+        a.text("Stored on the keyboard right away.", 48, 500, 20, KEY)
+
+
+class PadScreen(Screen):
+    """Settings stored on a Pro 2. Nothing reaches the controller before Write."""
+    title = "Settings stored on the controller"
+    pages = ("Buttons", "Sticks and triggers", "Vibration and swaps")
+
+    def __init__(self, app):
+        super().__init__(app)
+        self.pad = self.stored = self.now = None
+        self.problem = self.note = ""
+        self.profile, self.page = 0, self.pages[0]
+        self.read()
+
+    def read(self):
+        self.stored = self.now = None
+        pads = self.app.service.pads()
+        self.pad = pads[0] if pads else None
+        self.problem = "" if pads else (
+            "Connect a Pro 2 with its USB cable, with the switch on its back at D. No other controller's settings are "
+            "known well enough to change them here.")
+        if self.pad:
+            try:
+                self.stored = self.app.service.load_pad(self.pad)
+                self.now = self.stored.clone()
+                self.title = f"{self.pad.name}: settings stored on the controller"
+            except (OSError, ValueError) as exc:
+                self.problem = str(exc)
+        self.refresh()
+
+    def choose(self, **what):
+        for name, value in what.items():
+            setattr(self, name, value)
+        self.refresh()
+
+    def change(self, action, *args):
+        self.note = ""
+        action(self.profile, *args)
+        self.refresh()
+
+    def write(self):
+        self.app.busy("Writing to the controller. Don't unplug it...")
+        try:
+            self.stored = self.app.service.save_pad(self.pad, self.now, self.stored)
+            self.now, self.note = self.stored.clone(), "Written and checked. The profile button on the controller picks a profile."
+        except (OSError, ValueError) as exc:
+            self.app.say(str(exc))
+        self.refresh()
+
+    def restore(self, path):
+        self.app.busy("Writing to the controller. Don't unplug it...")
+        try:
+            self.stored = self.app.service.restore_pad(self.pad, path)
+            self.now, self.note, self.problem = self.stored.clone(), "The backup is back on the controller.", ""
+        except (OSError, ValueError) as exc:
+            self.app.say(str(exc))
+        self.refresh()
+
+    def build(self):
+        a, i = self.app, self.profile
+        items = [Button(48, 30, 120, 46, "Back", self.back)]
+        backups = store.pad_backups(self.pad.product) if self.pad else []
+        backup_button = Button(708, 640, 220, 56, "Backups", (lambda: a.push(PadBackups(a, self))) if backups else None,
+                               PANEL if backups else GREY)
+        if self.now is None:
+            return items + [Button(490, 420, 300, 56, "Try again", self.read, GREEN, PAPER)] + [backup_button] * bool(backups)
+        now = self.now
+
+        def choice(on):
+            return (DARK, PAPER) if on else (PANEL, INK)
+        items += grid([(f"Profile {n + 1}", lambda n=n: self.choose(profile=n), *choice(n == i)) for n in range(3)],
+                      48, 100, 130, 46, 3)
+        items += grid([(name, lambda name=name: self.choose(page=name), *choice(name == self.page)) for name in self.pages],
+                      500, 100, 238, 46, 3)
+        if self.page == self.pages[0]:
+            for n, button in enumerate(pc.BUTTONS):
+                sends = now.button(i, button)
+                color = CHANGED if sends != self.stored.button(i, button) else \
+                    KEY if sends == (button if button in pc.FUNCTIONS else "Off") else GREEN
+                items.append(Button(48 + n % 5 * 238, 190 + n // 5 * 88, 230, 76, button,
+                                    lambda b=button: a.push(FunctionScreen(a, self, b)), color, PAPER, "sends " + sends if sends != "Off" else "off"))
+        elif self.page == self.pages[1]:
+            for n, (section, which, step) in enumerate(((pc.STICKS, 0, 6), (pc.STICKS, 2, 6), (pc.TRIGGERS, 0, 13), (pc.TRIGGERS, 2, 13))):
+                for end in (0, 1):
+                    x, y = 560 + end * 350, 230 + n * 88
+                    value = now.ranges(section, i)[which + end]
+                    items += [Button(x, y, 60, 56, sign, lambda s=section, w=which + end, v=value + by * step:
+                                     self.change(now.set_range, s, w, v)) for x, sign, by in ((x, "-", -1), (x + 180, "+", 1))]
+        else:
+            for side in (0, 1):
+                value = round(now.rumble(i)[side] * 5)
+                items += [Button(x, 190 + side * 72, 60, 56, sign, lambda s=side, v=(value + by) / 5: self.change(now.set_rumble, s, v))
+                          for x, sign, by in ((560, "-", -1), (740, "+", 1))]
+            items += grid([(name, lambda b=bit: self.change(now.flip, b), *choice(now.switches(i) >> bit & 1))
+                           for name, bit in pc.SWITCHES.items()], 48, 350, 389, 56, 3)
+        dirty = now != self.stored
+        return items + [
+            Button(48, 640, 300, 56, "Write to controller" if dirty else "Nothing to write", self.write if dirty else None,
+                   GREEN if dirty else GREY, PAPER),
+            Button(358, 640, 160, 56, "Undo", (lambda: self.choose(now=self.stored.clone())) if dirty else None, PANEL if dirty else GREY),
+            Button(528, 640, 170, 56, "Make normal", lambda: self.change(now.reset)), backup_button]
+
+    def paint(self):
+        a, i = self.app, self.profile
+        if self.now is None:
+            return a.text(self.problem, W / 2, 260, 24, INK, "center", 1000)
+        if self.page == self.pages[1]:
+            a.text("Starts at", 680, 180, 22, INK, "center")
+            a.text("Full at", 1030, 180, 22, INK, "center")
+            for n, (name, section, which) in enumerate((("Left stick", pc.STICKS, 0), ("Right stick", pc.STICKS, 2),
+                                                        ("L2 trigger", pc.TRIGGERS, 0), ("R2 trigger", pc.TRIGGERS, 2))):
+                a.text(name, 48, 245 + n * 88, 24, INK)
+                for end in (0, 1):
+                    percent = round(self.now.ranges(section, i)[which + end] * 100 / pc.LIMIT[section])
+                    a.text(f"{percent}%", 680 + end * 350, 245 + n * 88, 24, INK, "center")
+            a.text("Raise the start if a stick drifts. Lower the full point to reach the edge sooner.", 48, 566, 20, KEY)
+        elif self.page == self.pages[2]:
+            for side, name in enumerate(("Left motor", "Right motor")):
+                a.text(name, 48, 205 + side * 72, 24, INK)
+                a.text(f"{round(self.now.rumble(i)[side] * 100)}%", 680, 205 + side * 72, 24, INK, "center")
+        a.text(self.note or "Before each write, the app backs up what is on the controller.", 48, 602, 20,
+               GREEN if self.note else KEY)
+
+    def back(self):
+        if self.now is not None and self.now != self.stored:
+            self.app.ask("Leave without writing your changes to the controller?", "Leave", self.app.home)
+        else:
+            self.app.pop()
+
+
+class FunctionScreen(Screen):
+    def __init__(self, app, target, button):
+        super().__init__(app)
+        self.target, self.button, self.title = target, button, f"{button} sends"
+
+    def set(self, function):
+        self.target.now.set_button(self.target.profile, self.button, function)
+        self.target.note = ""
+        self.app.pop()
+
+    def build(self):
+        now = self.target.now.button(self.target.profile, self.button)
+        return [Button(48, 30, 120, 46, "Back", self.app.pop)] + grid(
+            [(name, lambda n=name: self.set(n), DARK if name == now else PANEL, PAPER if name == now else INK)
+             for name in pc.FUNCTIONS], 48, 180, 230, 64, 5, 8)
+
+    def paint(self):
+        self.app.text("Turbo repeats another button while you hold both.", 48, 120, 20, KEY)
+
+
+class PadBackups(Screen):
+    title = "Put back a backup"
+
+    def __init__(self, app, target):
+        super().__init__(app)
+        self.target = target
+
+    def pick(self, path):
+        def go():
+            self.app.pop()
+            self.target.restore(path)
+        self.app.ask("Replace everything stored on the controller with this backup?", "Put it back", go)
+
+    def build(self):
+        files = store.pad_backups(self.target.pad.product)
+        shown = files if len(files) <= 8 else files[:7] + files[-1:]
+        return [Button(48, 30, 120, 46, "Back", self.app.pop)] + [
+            Button(48, 120 + i * 66, 700, 58, f.stem.split("_", 1)[1].replace("_", "  ")
+                   + ("  (the first one)" if f == files[-1] else ""), lambda f=f: self.pick(f)) for i, f in enumerate(shown)]
+
+
+class FirmwareScreen(Screen):
+    title = "Controller firmware"
+
+    def __init__(self, app):
+        super().__init__(app)
+        self.u, self.seen = app.service.updater, None
+        self.u.look()
+
+    def tick(self):
+        if self.seen != (state := (self.u.busy, self.u.writing, self.u.message)):
+            self.seen = state
+            self.refresh()
+
+    def confirm(self, pad):
+        r = pad.release
+        self.app.ask(f"Update the {r.model} from {firmware.text(pad.version)} to {firmware.text(r.version)}? Charge it first, "
+                     "and keep its cable in and Batocera on until it is done. The next steps show on the screen, and the "
+                     "app goes on by itself while the controller is off.", "Update", lambda: self.u.update(pad))
+
+    def finish(self, release):
+        self.app.ask(f"Finish the update of the {release.model}? Connect only that controller. If it is off, hold L1 + R1 + "
+                     "Start until its light blinks red, then plug it in.", "Finish", self.u.resume)
+
+    def build(self):
+        u = self.u
+        if u.writing:
+            return []
+        if u.busy:
+            return [Button(490, 560, 300, 56, "Stop", u.cancel)]
+        items = [Button(48, 30, 120, 46, "Back", self.app.pop), Button(48, 640, 300, 56, "Look again", u.look)]
+        for i, pad in enumerate(u.pads[:4]):
+            if 0 < pad.version < pad.release.version:
+                items.append(Button(832, 190 + i * 70, 400, 56, f"Update to {firmware.text(pad.release.version)}",
+                                    lambda pad=pad: self.confirm(pad), GREEN, PAPER))
+        pending = u.pending()
+        if pending:
+            items.append(Button(358, 640, 470, 56, f"Finish the update of the {pending.model}", lambda: self.finish(pending), RED, PAPER))
+        return items
+
+    def paint(self):
+        a, u = self.app, self.u
+        if u.busy:
+            a.text(u.message, W / 2, 200, 28, INK, "center", 1000)
+            if u.progress is not None:
+                pygame.draw.rect(a.window, PANEL, a.rect(240, 420, 800, 40))
+                pygame.draw.rect(a.window, GREEN, a.rect(240, 420, 800 * u.progress, 40))
+                a.text(f"{int(u.progress * 100)}%", W / 2, 475, 26, INK, "center")
+            return
+        a.text(u.message, 48, 110, 22, RED if u.failed else GREEN, width=1180)
+        for i, pad in enumerate(u.pads[:4]):
+            y = 205 + i * 70
+            a.text(pad.release.model, 48, y, 24, INK)
+            a.text(f"version {firmware.text(pad.version)}" if pad.version else "Its version can't be read, so it is left alone", 420, y, 22, INK, width=400)
+            if pad.version >= pad.release.version:
+                a.text("Newest this app has", 832, y, 22, GREEN)
+        if not u.pads:
+            a.text("Connect a controller with its USB cable and turn it on with Start + B.", 48, 205, 24, INK)
+        a.text("Works for the SN30 Pro+, M30, SN30 Pro and SF30 Pro. Other models need 8BitDo's own updater.", 48, 530, 20, KEY, width=1180)
+
+    def back(self):
+        if self.u.busy:
+            self.u.cancel()
+        else:
+            self.app.pop()
 
 
 class SettingsScreen(Screen):
@@ -802,12 +1086,15 @@ class App:
                 self.ask(f"Version {self.latest} of 8BitBato is out. Update now? Your settings stay.", "Update", self.update)
         self.stack[-1].refresh()
 
+    def busy(self, message):
+        self.window.fill(CASE)
+        self.text(message, W / 2, 320, 30, INK, "center")
+        pygame.display.flip()
+
     def update(self):
         if self.dirty():
             return self.say("You have changes that are not written yet. Write or undo them first.")
-        self.window.fill(CASE)
-        self.text("Updating. This can take a minute...", W / 2, 320, 30, INK, "center")
-        pygame.display.flip()
+        self.busy("Updating. This can take a minute...")
         try:
             self.service.options.update()
         except OSError as exc:
@@ -945,7 +1232,8 @@ class App:
     def handle(self, event):
         t = event.type
         if t == pygame.QUIT:
-            self.stop()
+            if not self.service.updater.writing:
+                self.stop()
         elif t == pygame.JOYDEVICEADDED:
             self.add_pad(event.device_index)
         elif t == pygame.JOYDEVICEREMOVED:

@@ -6,6 +6,7 @@ from __future__ import annotations
 import time
 
 from . import protocol as p
+from .keys import MOUSE_LONG
 from .hidraw import DeviceError
 
 OUT, IN = 0x52, 0x54
@@ -78,13 +79,16 @@ class Keyboard:
         profile = p.Profile(p.parse_name(self._expect(0x80)))
         for source in [s for page in self._pages(0x81) for s in p.parse_key_list(page)]:
             self._write(bytes((0x83, source)))
-            got, kind, a, b = p.parse_key(self._expect(0x83))
+            answer = self._expect(0x83)
+            got, kind, a, b = p.parse_key(answer)
             if got != source:
                 raise DeviceError("The keyboard answered about a different key.")
             if kind == p.KEY_TYPE:
                 binding = p.Binding("key", mod=a, usage=b) if a or b else p.Binding("off")
             elif kind == p.MEDIA_TYPE:
                 binding = p.Binding("media", usage=a | b << 8)
+            elif kind == p.MOUSE_TYPE and a in MOUSE_LONG and not any(answer[5:9]):
+                binding = p.Binding("mouse", usage=a)
             else:
                 binding = p.Binding("opaque", mod=a, usage=b, type_code=kind)
             if not p.is_default(source, binding):
@@ -118,3 +122,27 @@ class Keyboard:
         self._write(p.erase_packet())
         self._expect(0xE4)
         return self.load()
+
+    # ---- the volume knob and the gaming lock, from thefixinhixon/8bitdo-ultimate-linux (MIT), who used them on
+    # a real keyboard. Not part of a profile.
+    def extras(self) -> tuple[int, int]:
+        """(knob step: 0 off, 1 to 5; what the gaming lock blocks: 1 Super, 2 Alt+Tab, 4 Alt+F4)"""
+        self._quiet()
+        values = []
+        for command in (0x89, 0x88):
+            self._write(bytes((command,)))
+            values.append(self._expect(command)[2])
+        return values[0], values[1]
+
+    def set_extras(self, knob: int, lock: int) -> tuple[int, int]:
+        if not 0 <= knob <= 5 or not 0 <= lock <= 7:
+            raise p.ProfileError("The knob step is 0 to 5.")
+        old = self.extras()
+        for command, new, before in ((0x79, knob, old[0]), (0x78, lock, old[1])):
+            if new != before:
+                self._write(bytes((command, new)))
+                self._expect(0xE4, 2)
+        stored = self.extras()
+        if stored != (knob, lock):
+            raise DeviceError("The keyboard stored something different.")
+        return stored

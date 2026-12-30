@@ -60,12 +60,12 @@ DINPUT_AXES = (0, 1, 2, 5, 10, 9)
 
 DINPUT_PADS = {
     0x901B: POSITIONAL,                                        # Ultimate 3-mode
-    0x3010: LABELLED, 0x6006: LABELLED,                        # Pro 2
+    0x3010: LABELLED, 0x6006: LABELLED, 0x6003: LABELLED,      # Pro 2
     0x6002: LABELLED, 0x6102: LABELLED,                        # SN30 Pro+
 }
 N64_MODKIT = 0x2869
 MODELS = {0x901B: "Ultimate 3-mode (Bluetooth)", 0x200F: "Ultimate 3-mode (USB)",
-          0x201B: "Ultimate 3-mode (2.4G)", 0x3010: "Pro 2", 0x6006: "Pro 2",
+          0x201B: "Ultimate 3-mode (2.4G)", 0x3010: "Pro 2", 0x6006: "Pro 2", 0x6003: "Pro 2",
           0x6002: "SN30 Pro+", 0x6102: "SN30 Pro+", 0x0651: "M30", 0x5006: "M30",
           N64_MODKIT: "N64 Mod Kit"}
 

@@ -5,8 +5,10 @@ import json
 import os
 import random
 import sys
+import struct
 import tempfile
 import threading
+import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -16,7 +18,7 @@ DATA = tempfile.TemporaryDirectory()
 os.environ["EIGHTBITBATO_DATA"] = DATA.name
 os.environ["SDL_VIDEODRIVER"] = "dummy"
 sys.path.insert(0, str(Path(__file__).parent.parent / "system/add-ons/8BitBato"))
-from eightbitbato import __version__, cli, hidraw, keys as k, options, protocol as p, sim, store, xone  # noqa: E402
+from eightbitbato import __version__, cli, firmware, hidraw, padconfig as pc, keys as k, options, protocol as p, sim, store, xone  # noqa: E402
 from eightbitbato.keyboard import Keyboard  # noqa: E402
 from eightbitbato.mouse import Mouse  # noqa: E402
 from eightbitbato.service import Service  # noqa: E402
@@ -122,12 +124,28 @@ class KeyboardTests(unittest.TestCase):
             Keyboard(Forgets("A")).save(p.Profile("A", {4: p.Binding("key", usage=5)}))
 
     def test_unknown_mapping_is_kept(self):
-        device = sim.SimKeyboard("A", {0x47: bytes((1, 1, 0))})  # a mouse click set with 8BitDo's app
+        device = sim.SimKeyboard("A", {0x47: bytes((1, 0, 0, 0, 1, 0))})  # a mouse wheel step
         profile = Keyboard(device).load()
         self.assertEqual(profile.bindings[0x47].kind, "opaque")
         profile.bindings[4] = p.Binding("key", usage=5)
         Keyboard(device).save(profile)
-        self.assertEqual(device.slots[0x47], bytes((1, 1, 0)))
+        self.assertEqual(device.slots[0x47], bytes((1, 0, 0, 0, 1, 0)))
+
+    def test_mouse_click(self):
+        device = sim.SimKeyboard("A")
+        wanted = p.Profile("A", {4: store.target_in("right click")})
+        self.assertEqual(Keyboard(device).save(wanted), wanted)
+        self.assertEqual(device.slots[4], bytes((1, 2, 0, 0, 0, 0)))
+        self.assertIn("fa 03 0c 00 aa 09 71 04 01 02", " ".join(sent(device)))
+        self.assertEqual(store.from_json(json.loads(json.dumps(store.to_json(wanted)))), wanted)
+
+    def test_knob_and_lock(self):
+        device = sim.SimKeyboard("A")
+        self.assertEqual(Keyboard(device).extras(), (2, 0))
+        self.assertEqual(Keyboard(device).set_extras(0, 5), (0, 5))
+        self.assertEqual((device.knob, device.lock), (0, 5))
+        with self.assertRaises(ValueError):
+            Keyboard(device).set_extras(6, 0)
 
 
 class MouseTests(unittest.TestCase):
@@ -157,6 +175,177 @@ class MouseTests(unittest.TestCase):
             mouse.save(replace(s, rate=4000, stage=5))
         with self.assertRaises(hidraw.DeviceError):
             Mouse(sim.SimMouse(True, asleep=True), True).load()
+
+
+class PadSettings(unittest.TestCase):
+    def test_documented_messages(self):
+        device = sim.SimPad(False)
+        pc.Settings(device, "6003").load()
+        self.assertEqual(device.sent[0][:19].hex(" "), "81 3e 04 02 00 00 00 2d 00 00 00 74 06 00 00 00 00 00 00")
+        self.assertEqual(len(device.sent), 2 * 37)
+        self.assertEqual(pc.crc16(b"123456789"), 0x4B37)
+
+    def test_change_everything(self):
+        for product in ("6003", "6006"):
+            device = sim.SimPad(product == "6006")
+            settings = pc.Settings(device, product)
+            old = settings.load()
+            new = old.clone()
+            new.set_button(1, "P2", "Turbo")
+            new.set_button(1, "A", "B")
+            new.set_rumble(1, 0, 0.4)
+            new.set_range(1, pc.STICKS, 0, 20)
+            new.set_range(1, pc.TRIGGERS, 3, 200)
+            new.flip(1, pc.SWITCHES["Swap the sticks"])
+            stored = settings.save(new, old)
+            self.assertEqual((stored.button(1, "P2"), stored.button(1, "A"), stored.button(1, "X")), ("Turbo", "B", "X"))
+            self.assertEqual((stored.ranges(pc.STICKS, 1), stored.ranges(pc.TRIGGERS, 1)), ([20, 128, 0, 128], [77, 255, 77, 200]))
+            self.assertAlmostEqual(stored.rumble(1)[0], 0.4, 5)
+            self.assertEqual((stored.switches(1), stored.switches(0)), (16, 0))
+            self.assertEqual(device.raw, new.raw)
+            self.assertEqual(old.raw[pc.MACROS:], stored.raw[pc.MACROS:])
+
+    def test_ranges_never_cross(self):
+        config = pc.Config(sim.SimPad().raw)
+        for value in (-50, 0, 120, 500):
+            for which in range(4):
+                for section in (pc.STICKS, pc.TRIGGERS):
+                    config.set_range(0, section, which, value)
+                    config.check()
+
+    def test_unknown_record_is_left_alone(self):
+        for at, value in ((0, 7), (16, 9), (pc.MAPS + 4, 3), (pc.RUMBLE + 7, 0x7F), (pc.STICKS + 5, 200)):
+            device = sim.SimPad()
+            device.raw[at] = value
+            with self.assertRaises(ValueError):
+                pc.Settings(device, "6006").load()
+
+    def test_bad_store_is_undone(self):
+        class Wrong(sim.SimPad):
+            bad = True
+
+            def write(self, packet):
+                super().write(packet)
+                if packet[3] == pc.COMMIT and self.bad:
+                    self.bad, self.raw[300] = False, self.raw[300] ^ 1
+        device = Wrong()
+        settings = pc.Settings(device, "6006")
+        old = settings.load()
+        new = old.clone()
+        new.flip(0, 4)
+        with self.assertRaisesRegex(hidraw.DeviceError, "put back"):
+            settings.save(new, old)
+        self.assertEqual(device.raw, old.raw)
+
+    def test_half_written_then_restored(self):
+        demo = sim.Demo()
+        service, device = Service(demo), demo.devices["pad"]
+        pad = service.pads()[0]
+        old = service.load_pad(pad)
+        new = old.clone()
+        new.reset(2)
+        device.writes_left = 5
+        with self.assertRaisesRegex(hidraw.DeviceError, "restore the backup"):
+            service.save_pad(pad, new, old)
+        device.writes_left = None
+        device.raw[16] = 99  # and even unreadable
+        service.restore_pad(pad, store.pad_backups(pad.product)[-1])
+        self.assertEqual(device.raw, old.raw)
+
+
+class Firmware(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.usb = sim.SimUsb(folder.name)
+        self.updater = firmware.Updater(self.usb)
+
+    def go(self, action, *args):
+        action(*args)
+        deadline = time.monotonic() + 10
+        while self.updater.busy and time.monotonic() < deadline:
+            time.sleep(0.005)
+        self.assertFalse(self.updater.busy)
+
+    def test_update(self):
+        self.go(self.updater.look)
+        self.later()
+        self.go(self.updater.update, self.updater.pads[0])
+        self.assertFalse(self.updater.failed, self.updater.message)
+        boot = self.usb.boot
+        self.assertEqual(b"".join(h + bytes(c) for h, c in boot.parts), self.usb.blob)
+        self.assertEqual((boot.done, boot.closed), (2, True))
+        self.assertIsNone(self.updater.pending())
+
+    def test_wrong_controller_is_not_touched(self):
+        self.go(self.updater.look)
+        self.usb.boot = sim.SimBoot(201)
+        self.usb.ready.set()
+        # another one was in update mode from the start
+        self.go(self.updater.update, self.updater.pads[0])
+        self.assertTrue(self.updater.failed)
+        self.assertEqual(self.usb.boot.parts, [])
+
+    def later(self):
+        threading.Timer(0.05, self.usb.ready.set).start()
+
+    def test_other_version_or_port(self):
+        self.go(self.updater.look)
+        self.usb.boot = sim.SimBoot(201)
+        self.later()
+        self.go(self.updater.update, self.updater.pads[0])
+        self.assertIn("same controller", self.updater.message)
+        self.usb.ready.clear()
+        self.usb.boot_port, self.usb.patience = "3-1", 0.2
+        self.later()
+        self.go(self.updater.update, firmware.Connected("1-2", firmware.RELEASES[0], 600))
+        self.assertIn("Nothing was changed", self.updater.message)
+        self.assertEqual(self.usb.boot.parts, [])
+
+    def test_cut_off_then_finished(self):
+        self.go(self.updater.look)
+        self.usb.boot = sim.SimBoot(600)
+        self.usb.boot.dies_after = 40
+        self.later()
+        self.go(self.updater.update, self.updater.pads[0])
+        self.assertTrue(self.updater.failed)
+        self.assertEqual(self.usb.boot.closed, False)
+        self.updater = firmware.Updater(self.usb)  # the app was closed too
+        self.assertEqual(self.updater.pending().model, "SN30 Pro+")
+        self.usb.boot = sim.SimBoot(600)
+        self.go(self.updater.resume)
+        self.assertEqual((self.updater.failed, self.usb.boot.done), (False, 2))
+        self.assertIsNone(self.updater.pending())
+
+    def test_nothing_newer_and_refusals(self):
+        self.go(self.updater.look)
+        self.go(self.updater.update, self.updater.pads[1])
+        self.assertTrue(self.updater.failed)
+        self.assertIsNone(self.usb.boot)
+        for blob in (b"\0" * 28, struct.pack("<7I", 1, 2, 100, 0, 0, 0, 0) + b"x"):
+            with self.assertRaises(ValueError):
+                firmware.images(blob)
+
+    def test_download_is_checked(self):
+        with tempfile.TemporaryDirectory() as folder:
+            release = firmware.RELEASES[1]
+            path = Path(folder, release.path)
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b"something else")
+            with mock.patch.object(firmware, "FILES", Path(folder).as_uri() + "/"), self.assertRaisesRegex(OSError, "expected"):
+                firmware.fetch(release)
+
+    def test_finds_only_known_bootloaders(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for port, vendor, product, maker in (("1-1", "2dc8", "5750", "x"), ("1-2", "0483", "5750", "8BitDo"),
+                                                 ("1-3", "0483", "5750", "STMicroelectronics"), ("1-4", "2dc8", "6002", "8BitDo")):
+                device = Path(folder, port)
+                device.mkdir()
+                for name, value in (("idVendor", vendor), ("idProduct", product), ("manufacturer", maker)):
+                    (device / name).write_text(value + "\n")
+            self.assertEqual(firmware.in_update_mode(Path(folder)), ["1-1", "1-2"])
+            found = firmware.connected(Path(folder))
+            self.assertEqual([(c.port, c.release.model, c.version) for c in found], [("1-4", "SN30 Pro+", 0)])
 
 
 class Finding(unittest.TestCase):
@@ -337,7 +526,12 @@ class Window(unittest.TestCase):
 
     def test_every_button_can_be_reached_with_the_dpad(self):
         a = self.app
-        screens = [self.ui.KeyScreen(a, 4), self.ui.PickScreen(a, None), self.ui.NameScreen(a), self.ui.ProfilesScreen(a)]
+        screens = [self.ui.KeyScreen(a, 4), self.ui.PickScreen(a, None), self.ui.NameScreen(a), self.ui.ProfilesScreen(a),
+                   self.ui.ExtrasScreen(a), self.ui.PadScreen(a)]
+        for page in self.ui.PadScreen.pages[1:]:
+            screens.append(self.ui.PadScreen(a))
+            screens[-1].page = page
+        screens.append(self.ui.FunctionScreen(a, screens[-1], "A"))
         for push in [None, *screens, "mouse", "controllers", "settings"]:
             if isinstance(push, str):
                 a.home()
@@ -372,6 +566,53 @@ class Window(unittest.TestCase):
         self.choose("Bluetooth pairing help: off")
         self.choose("Turn on")
         self.choose("Bluetooth pairing help: on")
+
+    def wait(self):
+        deadline = time.monotonic() + 10
+        while self.app.service.updater.busy and time.monotonic() < deadline:
+            self.app.step()
+        self.app.step()
+
+    def test_controller_settings(self):
+        self.app.tab("controllers")
+        self.choose("Buttons, sticks")
+        self.choose("Profile 2")
+        self.choose("P2")
+        self.choose("Screenshot")
+        self.choose("Vibration and")
+        self.choose("-")
+        self.choose("Swap L2 and R2")
+        self.choose("Sticks and")
+        self.choose("+")
+        self.choose("Back")
+        self.choose("Cancel")
+        self.choose("Write to controller")
+        stored = pc.Config(self.demo.devices["pad"].raw)
+        self.assertEqual((stored.button(1, "P2"), stored.switches(1), stored.ranges(pc.STICKS, 1)[0]), ("Screenshot", 128, 6))
+        self.assertAlmostEqual(stored.rumble(1)[0], 0.8, 5)
+        self.choose("Backups")
+        self.app.stack[-1].focus = len(self.app.stack[-1].items) - 1
+        self.key(pygame.K_RETURN)
+        self.choose("Put it back")
+        self.choose("Back")
+        self.assertEqual(len(self.app.stack), 1)
+
+    def test_firmware(self):
+        self.app.tab("controllers")
+        self.choose("Firmware")
+        self.wait()
+        self.choose("Update to 6.02")
+        threading.Timer(0.1, self.demo.usb.ready.set).start()
+        self.choose("Update")
+        self.wait()
+        self.assertEqual(self.demo.usb.boot.done, 2)
+        self.assertIn("now has firmware 6.02", self.app.service.updater.message)
+
+    def test_knob(self):
+        self.choose("Knob and")
+        self.choose("5")
+        self.choose("Alt+F4")
+        self.assertEqual((self.demo.devices["keyboard"].knob, self.demo.devices["keyboard"].lock), (5, 4))
 
     def test_settings_and_updates(self):
         o = self.demo.options

@@ -17,6 +17,12 @@
   8bitbato mouse dpi 1600               one of the mouse's own DPI steps
   8bitbato mouse button front f15       right-side button: front or rear, F13 to F24
   8bitbato controllers                  connected controllers (controllers --help for more)
+  8bitbato knob 0-5                     how far each click of the volume knob goes (0: off)
+  8bitbato lock [super] [alt+tab] [alt+f4]   keys to block while playing; "lock none" blocks nothing
+  8bitbato pad                          settings stored on a Pro 2 (USB cable, D-input)
+  8bitbato pad save FILE | load FILE    everything stored on it, to and from a file
+  8bitbato firmware                     firmware of a connected SN30 Pro+, M30, SN30 Pro or SF30 Pro
+  8bitbato firmware update --yes        update it, or finish an update that was cut off
   8bitbato ports on|off                 show or hide it in Ports (F1 always keeps it)
   8bitbato update [--check]             update from the repository, or only look
 """
@@ -25,11 +31,13 @@ from __future__ import annotations
 import argparse
 import re
 import sys
+import time
 from dataclasses import replace
 from pathlib import Path
 
-from . import __version__
+from . import __version__, firmware
 from . import keys as k
+from . import padconfig as pc
 from . import protocol as p
 from . import store
 from .service import Service
@@ -80,6 +88,84 @@ def mouse(service: Service, args: list[str]) -> None:
     print(f"DPI {s.dpis[s.stage]} (of {', '.join(map(str, s.dpis))})\nRight-side buttons: front {names[0]}, rear {names[1]}")
 
 
+LOCKS = {"super": 1, "alt+tab": 2, "alt+f4": 4}
+
+
+def extras(service: Service, command: str, args: list[str]) -> None:
+    knob, lock = service.extras()
+    if args:
+        if command == "knob":
+            if len(args) != 1 or args[0] not in "012345":
+                raise ValueError("Use: 8bitbato knob 0 to 5.")
+            knob = int(args[0])
+        elif args == ["none"]:
+            lock = 0
+        elif all(a.lower() in LOCKS for a in args):
+            lock = sum({LOCKS[a.lower()] for a in args})
+        else:
+            raise ValueError("Use: 8bitbato lock super alt+tab alt+f4 (any of them), or lock none.")
+        knob, lock = service.set_extras(knob, lock)
+    print(f"Volume knob step: {knob or 'off'}\nBlocked: {', '.join(n for n, bit in LOCKS.items() if lock & bit) or 'nothing'}")
+
+
+def pad_settings(service: Service, args: list[str]) -> None:
+    pads = service.pads()
+    if not pads:
+        raise ValueError("Connect a Pro 2 with its USB cable, with the switch on its back at D.")
+    if len(args) == 2 and args[0] == "load":
+        config = service.restore_pad(pads[0], Path(args[1]))
+    elif not args or len(args) == 2 and args[0] == "save":
+        config = service.load_pad(pads[0])
+    else:
+        raise ValueError("Use: 8bitbato pad, pad save FILE, or pad load FILE.")
+    if args and args[0] == "save":
+        Path(args[1]).write_bytes(config.raw)
+        print("Saved", args[1])
+        return
+    print(pads[0].name)
+    for i in range(3):
+        changed = [f"{b} sends {config.button(i, b)}" for b in pc.BUTTONS
+                   if config.button(i, b) != (b if b in pc.FUNCTIONS else "Off")]
+        swaps = [name for name, bit in pc.SWITCHES.items() if config.switches(i) >> bit & 1]
+        print(f"  Profile {i + 1}: " + (", ".join(changed + swaps) or "normal buttons"))
+
+
+def update_firmware(service: Service, args: list[str], sure: bool) -> None:
+    updater = service.updater
+
+    def follow():
+        said = ""
+        while updater.busy:
+            if updater.message != said:
+                said = updater.message
+                print(said, flush=True)
+            time.sleep(0.05)
+        if updater.failed:
+            raise OSError(updater.message)
+        if updater.message != said and updater.message:
+            print(updater.message)
+    if args not in ([], ["update"]):
+        raise ValueError("Use: 8bitbato firmware, or 8bitbato firmware update --yes.")
+    pending = updater.pending()
+    if not pending:
+        updater.look()
+        follow()
+    for pad in updater.pads:
+        print(f"{pad.release.model}: {firmware.text(pad.version) if pad.version else 'version unknown'}"
+              f" (this app has {firmware.text(pad.release.version)})")
+    old = [pad for pad in updater.pads if 0 < pad.version < pad.release.version]
+    if pending:
+        print(f"The update of the {pending.model} was cut off. Connect only that controller.")
+    elif not old:
+        print("Nothing to update.")
+        return
+    if args and not sure:
+        raise ValueError("Charge the controller first and don't unplug it during the update. Add --yes to start.")
+    if args:
+        updater.resume() if pending else updater.update(old[0])
+        follow()
+
+
 def run(argv: list[str], service: Service) -> None:
     parser = argparse.ArgumentParser(prog="8bitbato", add_help=False)
     parser.add_argument("command")
@@ -102,6 +188,7 @@ def run(argv: list[str], service: Service) -> None:
     elif o.command == "keys":
         print("Keys you can change:\n  " + ", ".join(k.SOURCE_TITLES.values()))
         print("Keys they can send:\n  " + ", ".join(k.USAGE_LONG.values()))
+        print("Mouse buttons they can send:\n  " + ", ".join(k.MOUSE_LONG.values()))
         print("Media keys they can send:\n  " + ", ".join(k.MEDIA_LONG.values()))
     elif o.command == "map":
         code, target = source(o.args[0]), store.target_in(o.args[1])
@@ -132,6 +219,12 @@ def run(argv: list[str], service: Service) -> None:
         change(service, edit)
     elif o.command == "mouse":
         mouse(service, o.args)
+    elif o.command in ("knob", "lock"):
+        extras(service, o.command, o.args)
+    elif o.command == "pad":
+        pad_settings(service, o.args)
+    elif o.command == "firmware":
+        update_firmware(service, o.args, o.yes)
     elif o.command == "ports":
         if o.args and o.args not in (["on"], ["off"]):
             raise ValueError("Use: 8bitbato ports on, or 8bitbato ports off.")

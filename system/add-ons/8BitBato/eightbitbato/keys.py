@@ -397,6 +397,14 @@ MEDIA: tuple[tuple[int, str, str], ...] = (
     (0x00E9, "Volume Up", "Vol+"),
     (0x00EA, "Volume Down", "Vol-"),
 )
+# Bits of a mouse report; thefixinhixon/8bitdo-ultimate-linux found that a key can send them.
+MOUSE: tuple[tuple[int, str, str], ...] = (
+    (1, "Left Click", "LClick"),
+    (2, "Right Click", "RClick"),
+    (4, "Middle Click", "MClick"),
+)
+MOUSE_LONG = {code: long for code, long, _short in MOUSE}
+MOUSE_SHORT = {code: short for code, _long, short in MOUSE}
 MEDIA_LONG = {code: long for code, long, _short in MEDIA}
 MEDIA_SHORT = {code: short for code, _long, short in MEDIA}
 
@@ -428,6 +436,7 @@ def _names(pairs) -> dict[str, int]:
 SOURCES_BY_NAME = _names(SOURCE_TITLES.items())
 USAGES_BY_NAME = _names((u, long, short) for u, long, short, _g in USAGES)
 MEDIA_BY_NAME = _names(MEDIA)
+MOUSE_BY_NAME = _names(MOUSE)
 
 
 def find(table: dict[str, int], name: str) -> int:

@@ -4,8 +4,12 @@ upstream projects recorded from real ones; they do not prove a real one agrees."
 from __future__ import annotations
 
 import struct
+import tempfile
+import threading
+from pathlib import Path
 
-from .hidraw import Found
+from . import firmware, padconfig
+from .hidraw import DeviceError, Found
 
 
 class SimKeyboard:
@@ -16,6 +20,7 @@ class SimKeyboard:
         self.sent: list[bytes] = []
         self.queue: list[bytes] = []
         self.partial = b""
+        self.knob, self.lock = 2, 0
         self.silent = False
 
     def _say(self, *body: int) -> None:
@@ -51,6 +56,14 @@ class SimKeyboard:
             for at in range(0, len(body), 26):
                 piece = body[at:at + 26]
                 self._say(0x86, b[1], int(at + 26 < len(body)), *struct.pack("<H", at), len(piece), *piece)
+        elif op in (0x88, 0x89):
+            self._say(op, self.lock if op == 0x88 else self.knob)
+        elif op in (0x78, 0x79):
+            if op == 0x78:
+                self.lock = b[1]
+            else:
+                self.knob = b[1]
+            self._say(0xE4, 0x08)
         elif op == 0x70:
             self.name = b[3:3 + b[1]]
             if not b[1]:
@@ -71,8 +84,9 @@ class SimKeyboard:
             self.macros.pop(b[1], None)
             self._say(0xE4, 0x08)
         elif b[:7] == bytes((0xFA, 0x03, 0x0C, 0x00, 0xAA, 0x09, 0x71)):
-            source, value = b[7], b[8:11]
-            if value == bytes((0x07, 0, source)):
+            source, value = b[7], b[8:14]
+            value = value if value[0] == 1 else value[:3]
+            if value[:3] == bytes((0x07, 0, source)):
                 self.slots.pop(source, None)
             else:
                 self.slots[source] = value
@@ -127,6 +141,122 @@ class SimMouse:
         self.queue.append(bytes((lead, group, command, 0x14)).ljust(64, b"\0"))
 
     read, drain, close = SimKeyboard.read, SimKeyboard.drain, SimKeyboard.close
+
+
+class SimPad:
+    """A Pro 2 as TheJayMann/8bitdo-spec describes it."""
+
+    def __init__(self, with_check: bool = True):
+        config = padconfig.Config(bytes(padconfig.SIZE))
+        config.set_button(0, "P1", "A")
+        self.raw, self.with_check = config.raw, with_check
+        self.sent: list[bytes] = []
+        self.queue: list[bytes] = []
+        self.writes_left = None  # tests: stop taking writes after this many
+
+    def write(self, packet: bytes) -> None:
+        assert len(packet) == 64 and packet[0] == 0x81 and packet[2] == 4, "malformed report"
+        self.sent.append(packet)
+        command, sub, size, check, total, at = struct.unpack_from("<4H2I", packet, 3)
+        data = packet[19:19 + size]
+        assert packet[1] == size + 17
+        self.queue.append(bytes((3, 0x7F, 0x7F)).ljust(64, b"\0"))  # button reports come in between
+        if check != (padconfig.crc16(data) if self.with_check else 0):
+            return
+        if command == padconfig.COMMIT:
+            assert sub == 0x15
+        else:
+            assert total == padconfig.SIZE and at + size <= total and size <= padconfig.CHUNK
+        if command == padconfig.WRITE:
+            if self.writes_left == 0:
+                return
+            if self.writes_left is not None:
+                self.writes_left -= 1
+            self.raw[at:at + size] = data
+        answer = self.raw[at:at + size] if command == padconfig.READ else b""
+        self.queue.append((struct.pack("<4B2H", 2, 4, 4, 0, command, size) + struct.pack("<H", 0)
+                           + struct.pack("<2I", total, at) + answer).ljust(64, b"\0"))
+
+    read, drain, close = SimKeyboard.read, SimKeyboard.drain, SimKeyboard.close
+
+
+class SimBoot:
+    """A controller in update mode, following fwupd's ebitdo plugin."""
+
+    def __init__(self, version: int):
+        self.version, self.serial = version, (0x12345678, 0x9ABCDEF1, 0x0F1E2D3C)
+        self.parts: list[tuple[bytes, bytearray]] = []
+        self.unlocked = self.done = 0
+        self.queue: list[bytes] = []
+        self.dies_after = None  # tests: unplugged after this many chunks
+        self.closed = None
+
+    def _ack(self):
+        self.queue.append(struct.pack("<3BHBH", 5, 0, 0x16, 1, 0x14, 0).ljust(64, b"\0"))
+
+    def write(self, packet: bytes) -> None:
+        assert len(packet) == 64
+        size, kind, subtype, inner, command, n = struct.unpack_from("<3BHBH", packet)
+        assert kind == 0 and (size, inner) == ((n + 7, n + 3) if n else (5, 1)), "malformed message"
+        data = packet[8:8 + n]
+        if subtype == 0x1A:
+            self.queue.append((struct.pack("<3BH", 39, 0, 0x19, 36) + struct.pack("<9I", *self.serial, *[0] * 6)).ljust(64, b"\0"))
+        elif command == 4:
+            self.queue.append((struct.pack("<3BHBH", 11, 0, 0x16, 7, 4, 4) + struct.pack("<I", self.version)).ljust(64, b"\0"))
+        elif command == 1:
+            assert n == 28
+            self.parts.append((data, bytearray()))
+            self._ack()
+        elif command == 0:
+            if self.dies_after == 0:
+                raise DeviceError("The controller stopped responding. Was it unplugged?")
+            if self.dies_after is not None:
+                self.dies_after -= 1
+            self.parts[-1][1].extend(data)
+            self._ack()
+        elif command == 6:
+            assert struct.unpack("<3I", data) == tuple(s ^ firmware.KEYS[s % 16] for s in self.serial)
+            self.unlocked += 1
+        elif command == 2:
+            header, contents = self.parts[-1]
+            assert struct.unpack_from("<I", header, 8)[0] == len(contents) and self.unlocked == len(self.parts)
+            self.done += 1
+            self._ack()
+
+    def read(self) -> bytes:
+        if not self.queue:
+            raise DeviceError("The controller did not answer in time.")
+        return self.queue.pop(0)
+
+    def close(self, reset: bool = False) -> None:
+        self.closed = reset
+
+
+class SimUsb:
+    """firmware.Usb with an SN30 Pro+ that goes into update mode when asked."""
+    wait, patience = 0.01, 5
+
+    def __init__(self, folder: str | None = None):
+        self.version, self.port, self.boot_port = 600, "1-2", "1-2"
+        self.boot: SimBoot | None = None
+        self.blob = b"".join(struct.pack("<7I", 602, a, n, 0, 0, 0, 0) + bytes(i % 251 for i in range(n))
+                             for a, n in ((0x8003400, 6400), (0x1018000, 1000)))
+        self.ready = threading.Event()  # set: the person did the button combination
+        self.pending_file = Path(folder or tempfile.mkdtemp(prefix="8bitbato-demo-")) / "pending.json"
+
+    def connected(self):
+        return [] if self.ready.is_set() else [firmware.Connected(self.port, firmware.RELEASES[0], self.version),
+                                               firmware.Connected("1-3", firmware.RELEASES[1], 201)]
+
+    def in_update_mode(self):
+        return [self.boot_port] if self.ready.is_set() else []
+
+    def fetch(self, release):
+        return self.blob
+
+    def open(self, port):
+        self.boot = self.boot or SimBoot(self.version)
+        return self.boot
 
 
 class DemoControllers:
@@ -189,10 +319,14 @@ class Demo:
     def __init__(self):
         self.controllers = DemoControllers()
         self.options = DemoOptions()
-        self.devices = {"keyboard": SimKeyboard(), "mouse": SimMouse()}
+        self.usb = SimUsb()
+        self.devices = {"keyboard": SimKeyboard(), "mouse": SimMouse(), "pad": SimPad()}
 
     def discover(self) -> list[Found]:
-        return [Found(kind, "cable", kind, "") for kind in self.devices]
+        return [Found(kind, "cable", kind, "") for kind in ("keyboard", "mouse")]
+
+    def pads(self) -> list[padconfig.Pad]:
+        return [padconfig.Pad("6006", "pad")]
 
     def open(self, path: str):
         return self.devices[path]
