@@ -321,7 +321,7 @@ class DemoOptions:
 
 class DemoReport:
     """The parts of report.py the window uses. Sends nothing."""
-    MAX_WORDS = report.MAX_WORDS
+    MAX_WORDS, KINDS = report.MAX_WORDS, report.KINDS
     preview = staticmethod(report.preview)
 
     def __init__(self):
@@ -334,8 +334,8 @@ class DemoReport:
         if self.problem:
             raise self.problem
 
-    def gather(self, topic, what):
-        return {"summary": f"{topic}: {what}"[:80], "what": what, "system": "8BitBato, pretend devices",
+    def gather(self, topic, what, kind="Something is wrong"):
+        return {"summary": f"{self.KINDS[kind]}{topic}: {what}"[:80], "what": what, "system": "8BitBato, pretend devices",
                 "logs": [{"name": "Controllers", "text": "\n".join(f"OK   Pretend pad {i}" for i in range(40))}]}
 
     def send(self, data):

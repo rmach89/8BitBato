@@ -23,6 +23,9 @@ CRASH = options.USERDATA / "system/logs/8bitbato-crash.log"
 SERVICE = Path("/var/log/eightbitbato.log")
 BATOCERA = Path("/usr/share/batocera/batocera.version")
 MAX_WORDS = 1000
+# What a report is about, and what its title starts with
+KINDS = {"Something is wrong": "", "I tested this: it works": "Test (works): ",
+         "I tested this: not right": "Test (not right): "}
 
 
 class NotReady(OSError):
@@ -56,7 +59,7 @@ def crashed() -> None:
         pass
 
 
-def gather(topic: str, what: str) -> dict:
+def gather(topic: str, what: str, kind: str = "Something is wrong") -> dict:
     """Everything that would be sent. The window shows it before anything leaves."""
     try:
         batocera = BATOCERA.read_text(encoding="utf-8").strip()
@@ -73,7 +76,7 @@ def gather(topic: str, what: str) -> dict:
     logs = [("Controllers", hide(pads)[:12000]), ("Last crash", tail(CRASH, 6000)),
             ("Background service", tail(SERVICE, 4000)), ("Last update", tail(options.LOG, 4000))]
     what = hide(what.strip())[:MAX_WORDS]
-    return {"summary": f"{topic}: {' '.join(what.split())}"[:80], "what": what, "system": hide("\n".join(system)),
+    return {"summary": f"{KINDS[kind]}{topic}: {' '.join(what.split())}"[:80], "what": what, "system": hide("\n".join(system)),
             "logs": [{"name": name, "text": text} for name, text in logs if text]}
 
 

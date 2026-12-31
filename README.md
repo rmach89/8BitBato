@@ -137,7 +137,8 @@ starts only after you confirm.
 
 ## Send to the developer
 
-**Settings > Send to the developer** reports a problem without a GitHub account. Say what happened, read the whole report,
+**Settings > Send to the developer** reports a problem without a GitHub account, or says how
+something you tested went. Pick one, say what happened, read the whole report,
 then choose *Send*. It becomes a public issue on this repository. It holds the app's, Batocera's and Linux's versions, the
 8BitDo devices connected, and the app's own logs. Bluetooth and internet addresses are blanked, and your key mappings,
 macros and profile names are never in it. The limit is 5 reports a day.

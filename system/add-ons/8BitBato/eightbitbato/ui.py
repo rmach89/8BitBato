@@ -963,13 +963,15 @@ class SettingsScreen(Screen):
 
 
 class TellScreen(Screen):
-    """What went wrong, in the person's own words."""
+    """What went wrong or how a test went, in the person's own words."""
     title = "Send to the developer"
     topics = ("Keyboard", "Mouse", "Controller", "The app")
 
     def __init__(self, app):
         super().__init__(app)
         self.topic, self.words, self.state = self.topics[0], "", "Asking if reports can be sent..."
+        self.kinds = list(app.service.report.KINDS)
+        self.kind = self.kinds[0]
         app.background(app.service.report.check, self.checked)
 
     def checked(self, _answer, problem):
@@ -980,6 +982,10 @@ class TellScreen(Screen):
         self.refresh()
         self.focus = len(self.items) - 1
 
+    def set_kind(self, kind):
+        self.kind = kind
+        self.refresh()
+
     def about(self, topic):
         self.topic = topic
         self.refresh()
@@ -989,7 +995,7 @@ class TellScreen(Screen):
         self.refresh()
 
     def next(self):
-        self.app.push(SendScreen(self.app, self.app.service.report.gather(self.topic, self.words)))
+        self.app.push(SendScreen(self.app, self.app.service.report.gather(self.topic, self.words, self.kind)))
 
     def build(self):
         items = [Button(48, 30, 120, 46, "Back", self.app.pop)]
@@ -997,8 +1003,10 @@ class TellScreen(Screen):
             return items
         ok = bool(self.words.strip())
         letters = [(c, lambda c=c: self.type(c), KEY, PAPER) for c in "abcdefghijklmnopqrstuvwxyz0123456789.,?"]
-        return items + grid([(t, lambda t=t: self.about(t), DARK if t == self.topic else PANEL,
-                              PAPER if t == self.topic else INK) for t in self.topics], 48, 110, 290, 48, 4) + grid(
+        def choices(names, chosen, act):
+            return [(n, lambda n=n: act(n), DARK if n == chosen else PANEL, PAPER if n == chosen else INK) for n in names]
+        return items + grid(choices(self.kinds, self.kind, self.set_kind), 48, 92, 390, 46, 3) + grid(
+            choices(self.topics, self.topic, self.about), 48, 146, 290, 46, 4) + grid(
             letters, 134, 390, 74, 48, 13, 4) + [
             Button(134, 570, 240, 56, "Delete letter", lambda: self.type("")),
             Button(384, 570, 506, 56, "Space", lambda: self.type(" "), KEY, PAPER),
@@ -1008,10 +1016,10 @@ class TellScreen(Screen):
         a = self.app
         if self.state:
             return a.text(self.state, W / 2, 300, 26, INK, "center", 1000)
-        a.text("What did you do, and what went wrong? Leave out names and passwords: anyone can read a report.",
-               48, 176, 20, KEY, width=1180)
-        for i, line in enumerate(a.wrap(self.words + "_", 24, 1180)[-5:]):
-            a.text(line, 48, 212 + i * 32, 24, INK)
+        ask = "What did you do, and what went wrong?" if self.kind == self.kinds[0] else "What did you test, and with what?"
+        a.text(f"{ask} Leave out names and passwords: anyone can read a report.", 48, 204, 20, KEY, width=1180)
+        for i, line in enumerate(a.wrap(self.words + "_", 24, 1180)[-4:]):
+            a.text(line, 48, 240 + i * 32, 24, INK)
 
     def event(self, event):
         if event.type != pygame.KEYDOWN or self.state:
