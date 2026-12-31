@@ -18,7 +18,7 @@ DATA = tempfile.TemporaryDirectory()
 os.environ["EIGHTBITBATO_DATA"] = DATA.name
 os.environ["SDL_VIDEODRIVER"] = "dummy"
 sys.path.insert(0, str(Path(__file__).parent.parent / "system/add-ons/8BitBato"))
-from eightbitbato import __version__, cli, firmware, hidraw, padconfig as pc, keys as k, options, protocol as p, sim, store, xone  # noqa: E402
+from eightbitbato import __version__, cli, report, firmware, hidraw, padconfig as pc, keys as k, options, protocol as p, sim, store, xone  # noqa: E402
 from eightbitbato.keyboard import Keyboard  # noqa: E402
 from eightbitbato.mouse import Mouse  # noqa: E402
 from eightbitbato.service import Service  # noqa: E402
@@ -475,6 +475,66 @@ class XboxDriver(unittest.TestCase):
         self.assertEqual(len(self.log), tried)
 
 
+class Reports(unittest.TestCase):
+    def serve(self, code, body):
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        seen = []
+
+        class Relay(BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen.append((self.path, self.headers["X-8BitBato"], self.rfile.read(int(self.headers["Content-Length"] or 0))))
+                self.send_response(code)
+                self.end_headers()
+                self.wfile.write(body)
+            do_POST = do_GET
+
+            def log_message(self, *_):
+                pass
+        server = HTTPServer(("127.0.0.1", 0), Relay)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        patch = mock.patch.object(report, "RELAY", f"http://127.0.0.1:{server.server_port}/")
+        patch.start()
+        self.addCleanup(patch.stop)
+        return seen
+
+    def test_ready_only_when_the_relay_says_so(self):
+        self.serve(200, b'{"ready":true}')
+        report.check()
+        for code, body in ((200, b"PS5 on Batocera log relay.\n"), (200, b'{"ready":false}'), (404, b""), (200, b"[]")):
+            self.serve(code, body)
+            with self.assertRaises(report.NotReady):
+                report.check()
+
+    def test_send(self):
+        seen = self.serve(200, b'{"number":1,"url":"https://example.org/1"}')
+        self.assertEqual(report.send({"what": "x"}), "https://example.org/1")
+        self.assertEqual(seen, [("/", "log-1", b'{"what": "x"}')])
+        self.serve(429, b'{"error":"Only 5 logs a day."}')
+        with self.assertRaisesRegex(OSError, "not sent. Only 5 logs a day"):
+            report.send({})
+
+    def test_nothing_personal(self):
+        with tempfile.TemporaryDirectory() as folder:
+            crash = Path(folder) / "crash.log"
+            with mock.patch.object(report, "CRASH", crash), mock.patch.object(report.controllers, "report_text", return_value=(
+                    "Pro 2 at E4:17:D8:01:02:03 dev_E4_17_D8_01_02_03 192.168.1.20\r\nVendor=2dc8 Product=6006")):
+                try:
+                    raise ValueError("password=hunter2")
+                except ValueError:
+                    report.crashed()
+                found = report.gather("Mouse", "  mail me@example.org \0 now ")
+        text = report.preview(found)
+        for secret in ("17", "192.168", "hunter2", "me@example", "\0", "\r", os.uname().nodename):
+            self.assertNotIn(secret, text.replace(os.uname().release, ""))
+        self.assertIn("Product=6006", text)
+        self.assertIn("ValueError", text)
+        self.assertEqual(found["summary"], "Mouse: mail [email] now")
+        for value in (found["what"], found["system"], *(log["text"] for log in found["logs"])):
+            self.assertIn(value, text)
+
+
 @unittest.skipUnless(pygame, "pygame is not installed")
 class Window(unittest.TestCase):
     def setUp(self):
@@ -540,7 +600,9 @@ class Window(unittest.TestCase):
     def test_every_button_can_be_reached_with_the_dpad(self):
         a = self.app
         screens = [self.ui.KeyScreen(a, 4), self.ui.JoystickScreen(a), self.ui.PickScreen(a, None), self.ui.NameScreen(a), self.ui.ProfilesScreen(a),
-                   self.ui.ExtrasScreen(a), self.ui.PadScreen(a)]
+                   self.ui.ExtrasScreen(a), self.ui.PadScreen(a), self.ui.TellScreen(a),
+                   self.ui.SendScreen(a, self.demo.report.gather("Mouse", "x"))]
+        screens[-2].checked(None, None)
         for page in self.ui.PadScreen.pages[1:]:
             screens.append(self.ui.PadScreen(a))
             screens[-1].page = page
@@ -648,6 +710,52 @@ class Window(unittest.TestCase):
         self.app.step()
         self.choose("Update")
         self.assertTrue(o.updated and self.app.restart and not self.app.running)
+
+    def settle(self):
+        for thread in threading.enumerate():
+            if thread is not threading.current_thread():
+                thread.join(5)
+        self.app.step()
+
+    def test_send_to_the_developer(self):
+        relay = self.demo.report
+        self.app.tab("settings")
+        relay.problem = report.NotReady("Sending isn't available yet.")
+        self.choose("Send to")
+        self.settle()
+        self.assertEqual([b.text for b in self.app.stack[-1].items], ["Back"])
+        self.choose("Back")
+        relay.problem = None
+        self.choose("Send to")
+        self.settle()
+        self.choose("Controller")
+        for letter in "The stick":
+            self.key(0, text=letter)
+        self.choose("s")
+        self.choose("Next")
+        screen = self.app.stack[-1]
+        shown = "".join(screen.lines).replace(" ", "")
+        self.assertIn("Thesticks", shown)
+        self.assertIn("Pretendpad39", shown)
+        self.key(pygame.K_RETURN)  # a second press turns the page
+        self.assertEqual((screen.page, relay.sent), (1, []))
+        relay.problem = OSError("It was not sent.")
+        self.choose("Send")
+        self.settle()
+        self.choose("OK")
+        self.assertIs(self.app.stack[-1], screen)
+        relay.problem = None
+        self.choose("Send")
+        self.settle()
+        self.assertEqual([r["summary"] for r in relay.sent], ["Controller: The sticks"])
+        self.choose("OK")
+        self.assertEqual(len(self.app.stack), 1)
+
+    def test_wrapping_loses_nothing(self):
+        text = "word " * 60 + "x" * 900 + "  end"
+        lines = self.app.wrap(text, 16, 600)
+        self.assertEqual("".join(lines).replace(" ", ""), text.replace(" ", ""))
+        self.assertTrue(all(self.app.font(16).size(line)[0] <= 600 for line in lines))
 
     def test_update_waits_for_unwritten_changes(self):
         self.app.profile.bindings[4] = p.Binding("key", usage=5)

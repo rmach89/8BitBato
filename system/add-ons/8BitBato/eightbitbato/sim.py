@@ -8,7 +8,7 @@ import tempfile
 import threading
 from pathlib import Path
 
-from . import firmware, padconfig
+from . import firmware, padconfig, report
 from .hidraw import DeviceError, Found
 
 
@@ -319,12 +319,39 @@ class DemoOptions:
         pass
 
 
+class DemoReport:
+    """The parts of report.py the window uses. Sends nothing."""
+    MAX_WORDS = report.MAX_WORDS
+    preview = staticmethod(report.preview)
+
+    def __init__(self):
+        self.problem, self.sent = None, []
+
+    def crashed(self):
+        pass
+
+    def check(self):
+        if self.problem:
+            raise self.problem
+
+    def gather(self, topic, what):
+        return {"summary": f"{topic}: {what}"[:80], "what": what, "system": "8BitBato, pretend devices",
+                "logs": [{"name": "Controllers", "text": "\n".join(f"OK   Pretend pad {i}" for i in range(40))}]}
+
+    def send(self, data):
+        if self.problem:
+            raise self.problem
+        self.sent.append(data)
+        return "https://github.com/rmach89/8BitBato/issues/0"
+
+
 class Demo:
     """Stands in for finding and opening devices."""
 
     def __init__(self):
         self.controllers = DemoControllers()
         self.options = DemoOptions()
+        self.report = DemoReport()
         self.usb = SimUsb()
         self.usb.arrives = 250
         self.devices = {"keyboard": SimKeyboard(), "mouse": SimMouse(), "pad": SimPad()}

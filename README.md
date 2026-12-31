@@ -135,6 +135,13 @@ starts only after you confirm.
 - Charge the controller first and don't unplug it during the update. If an update is cut off, open the same screen and
   choose *Finish the update*: the part of the controller that takes updates is not overwritten.
 
+## Send to the developer
+
+**Settings > Send to the developer** reports a problem without a GitHub account. Say what happened, read the whole report,
+then choose *Send*. It becomes a public issue on this repository. It holds the app's, Batocera's and Linux's versions, the
+8BitDo devices connected, and the app's own logs. Bluetooth and internet addresses are blanked, and your key mappings,
+macros and profile names are never in it. The limit is 5 reports a day.
+
 ### Commands
 
 `8bitbato --help` lists them. For example:

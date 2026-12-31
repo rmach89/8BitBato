@@ -368,7 +368,7 @@ def set_pairing(on):
         subprocess.run(["/etc/init.d/S32bluetooth", "restart"], check=False)
 
 
-def report(path):
+def report_text():
     text = io.StringIO()
     with contextlib.redirect_stdout(text):
         status()
@@ -377,8 +377,12 @@ def report(path):
             if "2dc8" in block.lower() or "8bitdo" in block.lower():
                 # these two lines can hold Bluetooth addresses
                 text.write("\n" + re.sub(r"^([UP]): .*$", r"\1: (hidden)", block, flags=re.M) + "\n")
+    return text.getvalue()
+
+
+def report(path):
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    write(path, text.getvalue().encode())
+    write(path, report_text().encode())
 
 
 def watch():

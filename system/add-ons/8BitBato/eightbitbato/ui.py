@@ -7,6 +7,7 @@ A Screen builds a list of Buttons; the App moves the focus between them.
 from __future__ import annotations
 
 import os
+import queue
 import threading
 import time
 from dataclasses import dataclass, replace
@@ -21,6 +22,7 @@ from . import padconfig as pc  # noqa: E402
 from . import keys as k  # noqa: E402
 from . import protocol as p  # noqa: E402
 from .layout import ROWS  # noqa: E402
+from .report import NotReady  # noqa: E402
 
 W, H = 1280, 720
 CASE, PANEL, DARK, KEY = (196, 176, 150), (222, 206, 182), (52, 40, 34), (78, 60, 51)
@@ -945,6 +947,7 @@ class SettingsScreen(Screen):
             Button(48, 130, 380, 56, f"Show in Ports: {'on' if o.ports_on() else 'off'}", self.ports),
             Button(48, 290, 380, 56, f"Update to {a.latest}" if update else "Check for updates",
                    a.update if update else a.look, GREEN if update else PANEL, PAPER if update else INK),
+            Button(48, 450, 380, 56, "Send to the developer", lambda: a.push(TellScreen(a))),
             Button(1088, 640, 144, 56, "Quit", a.quit)]
 
     def paint(self):
@@ -953,9 +956,127 @@ class SettingsScreen(Screen):
         a.text(a.update_status, 460, 306, 20, INK, width=770)
         a.text(f"This copy came from {store_name}, which also updates and removes it." if store_name else
                "It looks in its repository for a new version each time it opens.", 48, 370, 20, KEY, width=1180)
+        a.text("Report a problem. You see everything before it is sent.", 460, 466, 20, INK, width=770)
 
     def back(self):
         self.app.quit()
+
+
+class TellScreen(Screen):
+    """What went wrong, in the person's own words."""
+    title = "Send to the developer"
+    topics = ("Keyboard", "Mouse", "Controller", "The app")
+
+    def __init__(self, app):
+        super().__init__(app)
+        self.topic, self.words, self.state = self.topics[0], "", "Asking if reports can be sent..."
+        app.background(app.service.report.check, self.checked)
+
+    def checked(self, _answer, problem):
+        if isinstance(problem, NotReady):
+            self.state = str(problem)
+        else:
+            self.state = "No internet connection. Connect Batocera and open this again." if problem else ""
+        self.refresh()
+        self.focus = len(self.items) - 1
+
+    def about(self, topic):
+        self.topic = topic
+        self.refresh()
+
+    def type(self, text):
+        self.words = (self.words + text)[:self.app.service.report.MAX_WORDS] if text else self.words[:-1]
+        self.refresh()
+
+    def next(self):
+        self.app.push(SendScreen(self.app, self.app.service.report.gather(self.topic, self.words)))
+
+    def build(self):
+        items = [Button(48, 30, 120, 46, "Back", self.app.pop)]
+        if self.state:
+            return items
+        ok = bool(self.words.strip())
+        letters = [(c, lambda c=c: self.type(c), KEY, PAPER) for c in "abcdefghijklmnopqrstuvwxyz0123456789.,?"]
+        return items + grid([(t, lambda t=t: self.about(t), DARK if t == self.topic else PANEL,
+                              PAPER if t == self.topic else INK) for t in self.topics], 48, 110, 290, 48, 4) + grid(
+            letters, 134, 390, 74, 48, 13, 4) + [
+            Button(134, 570, 240, 56, "Delete letter", lambda: self.type("")),
+            Button(384, 570, 506, 56, "Space", lambda: self.type(" "), KEY, PAPER),
+            Button(900, 570, 246, 56, "Next", self.next if ok else None, GREEN if ok else GREY, PAPER)]
+
+    def paint(self):
+        a = self.app
+        if self.state:
+            return a.text(self.state, W / 2, 300, 26, INK, "center", 1000)
+        a.text("What did you do, and what went wrong? Leave out names and passwords: anyone can read a report.",
+               48, 176, 20, KEY, width=1180)
+        for i, line in enumerate(a.wrap(self.words + "_", 24, 1180)[-5:]):
+            a.text(line, 48, 212 + i * 32, 24, INK)
+
+    def event(self, event):
+        if event.type != pygame.KEYDOWN or self.state:
+            return False
+        if event.key == pygame.K_BACKSPACE:
+            self.type("")
+        elif event.unicode and event.unicode.isprintable():
+            self.type(event.unicode)
+        else:
+            return False
+        return True
+
+
+class SendScreen(Screen):
+    """The whole report, exactly as it goes out. Nothing is sent before Send."""
+    title = "This is everything that will be sent"
+    per_page = 22
+
+    def __init__(self, app, report):
+        super().__init__(app)
+        self.report, self.page, self.busy, self.message = report, 0, False, ""
+        self.lines = [part for line in app.service.report.preview(report).split("\n") for part in app.wrap(line, 16, 1180)]
+        self.focus = 3  # not Send, so a second press can't send it unread
+
+    def turn(self, by):
+        self.page += by
+        self.refresh()
+
+    def send(self):
+        self.busy = True
+        self.refresh()
+        self.app.background(lambda: self.app.service.report.send(self.report), self.sent)
+
+    def sent(self, url, problem):
+        self.busy = False
+        if problem:
+            self.refresh()
+            return self.app.say(str(problem))
+        self.app.home()
+        self.app.say(f"Sent. Thank you! You can follow it at {url}")
+
+    def build(self):
+        if self.busy:
+            return []
+        last = (len(self.lines) - 1) // self.per_page
+        return [Button(48, 30, 120, 46, "Back", self.app.pop),
+                Button(932, 640, 300, 56, "Send", self.send, GREEN, PAPER),
+                Button(48, 640, 200, 56, "Previous", (lambda: self.turn(-1)) if self.page else None,
+                       PANEL if self.page else GREY),
+                Button(258, 640, 200, 56, "Next page", (lambda: self.turn(1)) if self.page < last else None,
+                       PANEL if self.page < last else GREY)]
+
+    def paint(self):
+        a = self.app
+        if self.busy:
+            return a.text("Sending...", W / 2, 320, 30, INK, "center")
+        a.text("It becomes a public page on GitHub. Your key mappings, macros and profile names are not in it.",
+               48, 92, 20, RED)
+        for i, line in enumerate(self.lines[self.page * self.per_page:][:self.per_page]):
+            a.text(line, 48, 126 + i * 22, 16, INK)
+        a.text(f"Page {self.page + 1} of {(len(self.lines) - 1) // self.per_page + 1}", 480, 656, 20, KEY)
+
+    def back(self):
+        if not self.busy:
+            self.app.pop()
 
 
 class MessageScreen(Screen):
@@ -999,6 +1120,7 @@ class App:
         self.pads: dict = {}
         self.axis, self.repeat_at = (0, 0), 0.0
         self.latest, self.update_status = "", f"This is version {__version__}."
+        self.finished = queue.SimpleQueue()  # what background work brought back
         self.answer = None  # what the background update check found
         self.home()
         self.reload()
@@ -1102,6 +1224,28 @@ class App:
             if kind in ("keyboard", "mouse") and (self.profile if kind == "keyboard" else self.mouse) is None:
                 self.reload()
         self.home()
+
+    def wrap(self, text, size, width):
+        """Lines no wider than width. Long words are cut too, so nothing is ever out of sight."""
+        font, lines = self.font(size), [""]
+        for c in text.replace("\t", "    "):
+            if font.size(lines[-1] + c)[0] > width * self.scale:
+                head, space, word = lines[-1].rpartition(" ")
+                if c != " " and space and head.strip():
+                    lines[-1:] = [head, word]
+                else:
+                    lines.append("")
+            lines[-1] += c
+        return lines
+
+    def background(self, work, done):
+        """Runs work away from the window, then done(answer, problem) in the window."""
+        def go():
+            try:
+                self.finished.put((done, work(), None))
+            except (OSError, ValueError) as exc:
+                self.finished.put((done, None, exc))
+        threading.Thread(target=go, daemon=True).start()
 
     # ---- updates
     def look(self, asked=True):
@@ -1339,6 +1483,9 @@ class App:
             self.repeat_at = time.monotonic() + .13
             self.move(self.axis[0], 0 if self.axis[0] else self.axis[1])
         self.stack[-1].tick()
+        while not self.finished.empty():
+            done, answer, problem = self.finished.get()
+            done(answer, problem)
         if self.answer:
             self.show_answer()
         self.draw()

@@ -272,7 +272,11 @@ def main(argv: list[str] | None = None) -> int:
     service = Service(demo)
     if not argv:
         from .ui import main as window
-        return window(service)
+        try:
+            return window(service)
+        except Exception:
+            service.report.crashed()
+            raise
     try:
         run(argv, service)
     except (OSError, ValueError) as exc:

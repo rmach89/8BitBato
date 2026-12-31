@@ -4,7 +4,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/rmach89/8BitBato/main/install.sh | bash
 # or, from an unzipped copy:  bash install.sh
 # It asks nothing, and ends with an error code when it fails, so BUA and SBUA can run it too.
-VERSION="0.5.0"  # the app and the stores read this to see if there is an update
+VERSION="0.6.0"  # the app and the stores read this to see if there is an update
 USERDATA="${USERDATA:-/userdata}"
 PACKAGE="${PACKAGE_URL:-https://codeload.github.com/rmach89/8BitBato/tar.gz/refs/heads/main}"
 DEST="$USERDATA/system/add-ons/8BitBato"

@@ -2,7 +2,7 @@
 """One connection per action, shared by the window and the command line."""
 from __future__ import annotations
 
-from . import controllers, firmware, hidraw, options, padconfig, store
+from . import controllers, firmware, hidraw, options, padconfig, report, store
 from .keyboard import Keyboard
 from .mouse import Mouse
 
@@ -12,6 +12,7 @@ class Service:
         self.discover = demo.discover if demo else hidraw.discover
         self.controllers = demo.controllers if demo else controllers
         self.options = demo.options if demo else options
+        self.report = demo.report if demo else report
         self.pads = demo.pads if demo else padconfig.discover
         self.updater = firmware.Updater(demo.usb if demo else firmware.Usb)
         self._open = demo.open if demo else hidraw.Hidraw
