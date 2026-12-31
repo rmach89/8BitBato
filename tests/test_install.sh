@@ -17,6 +17,12 @@ case "$1" in start|stop|status) [[ -f "$f" ]] && bash "$f" "$1" ;; esac
 exit 0
 S
 chmod +x "$T/tools/batocera-services"
+# EmulationStation's address, so that a test never talks to a real one
+cat > "$T/tools/curl" <<S
+#!/bin/bash
+case "\$*" in *127.0.0.1:1234*) echo x >> "$T/reloads" ;; *) exec $(type -P curl) "\$@" ;; esac
+S
+chmod +x "$T/tools/curl"
 export PATH="$T/tools:$PATH"
 cp -r "$REPO" "$T/pack/8BitBato-main"
 tar -czf "$T/pack.tar.gz" -C "$T/pack" 8BitBato-main
@@ -34,6 +40,7 @@ echo '{"x": "y"}' > "$USERDATA/system/8bitdo-pads/state.json"
 echo 'rm -rf "$USERDATA/system/add-ons/RetroKeys"' > "$USERDATA/system/add-ons/RetroKeys/uninstall.sh"
 
 ok "curl | bash" bash -o pipefail -c "cat '$REPO/install.sh' | bash > '$T/out' 2>&1"
+ok "asks for a new Ports list once" test "$(wc -l < "$T/reloads")" = 1
 ok "keeps Retro Keys profiles" test -f "$CONF/profiles/a.json"
 ok "keeps the controller add-on's memory" grep -q y "$CONF/controllers/state.json"
 ok "removes the earlier add-ons" not ls "$USERDATA/system/8bitdo-pads" "$USERDATA/system/add-ons/RetroKeys" "$USERDATA/system/services/pads_8bitdo" 2>/dev/null
@@ -47,6 +54,7 @@ ok "ports off" bash -c "'$BIN_SYS/8bitbato' ports off | grep -q off"
 ok "Ports entry is gone" test ! -e "$PORT"
 first="$(cat "$RUN_DIR/eightbitbato.pid")"
 ok "installing again" bash -c "bash '$REPO/install.sh' > '$T/out' 2>&1"
+ok "and does not ask again" test "$(wc -l < "$T/reloads")" = 1
 ok "Ports stays off" test ! -e "$PORT"
 ok "F1 stays" test -L "$APPS_SYS/8bitbato.desktop"
 gone() { local s; s="$(sed -n "s/^State:[[:space:]]*//p" "/proc/$1/status" 2>/dev/null)"; [[ -z "$s" || "$s" == Z* ]]; }  # a zombie has ended too

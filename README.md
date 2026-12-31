@@ -2,33 +2,56 @@
 
 <img src="system/add-ons/8BitBato/assets/icon.png" alt="8BitBato icon" width="160">
 
-One app for 8BitDo gear on Batocera, without Windows: settings for the **Retro Mechanical Keyboard** (87 keys: C64, N,
-Fami, M and Xbox editions), the **Retro R8 Mouse** and the **Pro 2**, firmware updates for some older controllers, and
-fixes for **8BitDo controllers** that Batocera gets wrong.
+Settings and fixes for 8BitDo keyboards, mice and controllers on Batocera, without Windows.
 Unofficial: not made or endorsed by 8BitDo.
-
-![The keyboard tab](docs/keyboard.png)
-
-> **Not yet tried on real hardware by this project.** The keyboard and mouse messages are the ones other open projects
-> recorded and checked on real devices (see Credits), and firmware updates follow Linux's `fwupd`. The controller profiles are checked against Batocera's own files.
-> The tests here use pretend devices.
 
 ## Install
 
-In a terminal on Batocera (F1 > Applications > xterm, or SSH):
+Open a terminal on Batocera (F1 > Applications > xterm, or SSH) and run this one line:
 
-    curl -fsSL https://raw.githubusercontent.com/rmach89/8BitBato/main/install.sh | bash
+```bash
+curl -fsSL https://raw.githubusercontent.com/rmach89/8BitBato/main/install.sh | bash
+```
 
-Then open **8BitBato** from F1 > Applications, or from Ports after updating the gamelists. To hide it from Ports, turn
-off **Settings > Show in Ports**.
+That one script installs everything and asks nothing. It needs internet, and Python 3.10 or newer, which it checks for.
+You can also download [install.sh](https://raw.githubusercontent.com/rmach89/8BitBato/main/install.sh) and run
+`bash install.sh`; it fetches the rest itself.
 
-Everything is in `/userdata/system/add-ons/8BitBato`. A Batocera service links it into the F1 menu at each boot, so
-nothing needs saving to the overlay. Settings are in `/userdata/system/configs/8bitbato`.
+**Open it** from F1 > Applications, or from Ports. If it isn't in Ports yet, update the gamelists (Main menu > Game
+settings).
 
-**Updates:** each time it opens, the app looks in this repository for a new version and offers it. A copy installed
-from BUA or SBUA is updated and removed there instead.
+**Update:** the app looks for a new version each time it opens and offers it. Running the line above again also updates.
+Your settings stay. A copy installed from BUA or SBUA is updated and removed there instead.
 
-To remove it: `bash /userdata/system/add-ons/8BitBato/uninstall.sh`
+**Remove:**
+
+```bash
+bash /userdata/system/add-ons/8BitBato/uninstall.sh
+```
+
+> **Not yet tried on real hardware by this project.** Its tests use pretend devices. The keyboard, mouse and Pro 2
+> messages come from other open projects, and firmware updates follow Linux's `fwupd` (see [Credits](#credits-and-licence)).
+> The controller profiles are checked against Batocera's own files.
+
+## What it does
+
+![The keyboard tab](docs/keyboard.png)
+
+| Device | Button fixes in Batocera | Settings stored on it | Firmware updates |
+|---|---|---|---|
+| Retro Mechanical Keyboard, 87 keys (C64, N, Fami, M, Xbox) | Not needed | Keys, macros, Super Buttons, knob, game lock | No |
+| Retro R8 Mouse | Not needed | Polling rate, DPI step, two side buttons | No |
+| Pro 2 | Yes | Buttons, sticks, triggers, vibration | No |
+| SN30 Pro+ | Yes | No | Yes |
+| M30 | Yes | It has none | Yes |
+| SN30 Pro, SF30 Pro | Uses what Batocera has | No | Yes |
+| Ultimate 3-mode (Xbox) | Yes | No | No |
+| N64 Mod Kit | Yes | No | No |
+
+*No* means nobody has published a method that is safe to use here. For some of those, 8BitDo has its own
+[web tool](https://web.8bitdo.com), a beta that runs in Chrome.
+
+You can use the app with a controller (bottom button chooses, right button goes back), a keyboard or a mouse.
 
 ## Keyboard and mouse
 
@@ -36,7 +59,6 @@ To remove it: `bash /userdata/system/add-ons/8BitBato/uninstall.sh`
   Bluetooth or the 2.4 GHz receiver. The settings are stored on the keyboard, so afterwards they work wirelessly too.
 - Choose a key, choose what it sends, then **Write to keyboard**.
 - **Mappings only apply while the heart light on the keyboard is on.** Press the heart button to switch.
-- Works with a controller (bottom button chooses, right button goes back), the keyboard, or a mouse.
 
 | | |
 |---|---|
@@ -50,6 +72,8 @@ To remove it: `bash /userdata/system/add-ons/8BitBato/uninstall.sh`
 
 Every write is read back and compared. The keyboard's and mouse's own firmware can't be updated here: there is no known
 way to recover from a failed update.
+
+![The mouse tab](docs/mouse.png)
 
 ## Controllers
 
@@ -93,20 +117,6 @@ starts only after you confirm.
 - Charge the controller first and don't unplug it during the update. If an update is cut off, open the same screen and
   choose *Finish the update*: the part of the controller that takes updates is not overwritten.
 
-### What works on which controller
-
-| | Batocera button fixes | Stored settings | Firmware |
-|---|---|---|---|
-| Pro 2 | Yes | Yes | No |
-| SN30 Pro+ | Yes | No: its format is not published | Yes |
-| M30 | Yes | It has none | Yes |
-| SN30 Pro, SF30 Pro | No, uses what Batocera has | No: nobody has published how | Yes |
-| Ultimate 3-mode (Xbox) | Yes | No: nobody has published how | No |
-| N64 Mod Kit | Yes | No: nobody has published how | No |
-
-For the ones marked No, 8BitDo has its own [web tool](https://web.8bitdo.com) that runs in Chrome. It is a beta and covers
-only some models.
-
 ### Super Stick
 
 Nobody has published which button codes the Super Stick uses. To find out, plug it in, map the eight jack buttons to
@@ -125,9 +135,18 @@ Nobody has published which button codes the Super Stick uses. To find out, plug 
     8bitbato ports off
     8bitbato --demo          (the window with pretend devices)
 
+## Where things are
+
+| | |
+|---|---|
+| The app | `/userdata/system/add-ons/8BitBato` |
+| Settings, profiles and backups | `/userdata/system/configs/8bitbato` |
+| Background service | `eightbitbato`. It links the app into F1 at each boot and fixes controllers, so nothing needs saving to the overlay |
+| Ports entry | Turn it off with **Settings > Show in Ports**. F1 always keeps the app |
+
 ## Not included
 
-Compared with 8BitDo's Windows apps: the *No* entries above, controller macros, custom DPI values, mouse macros, keyboard
+Compared with 8BitDo's Windows apps: the *No* entries in the table, controller macros, custom DPI values, mouse macros, keyboard
 and mouse firmware, and 8BitDo's other keyboards, speakers and adapters.
 
 ## Tests

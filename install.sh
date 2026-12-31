@@ -4,7 +4,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/rmach89/8BitBato/main/install.sh | bash
 # or, from an unzipped copy:  bash install.sh
 # It asks nothing, and ends with an error code when it fails, so BUA and SBUA can run it too.
-VERSION="0.4.3"  # the app and the stores read this to see if there is an update
+VERSION="0.4.4"  # the app and the stores read this to see if there is an update
 USERDATA="${USERDATA:-/userdata}"
 PACKAGE="${PACKAGE_URL:-https://codeload.github.com/rmach89/8BitBato/tar.gz/refs/heads/main}"
 DEST="$USERDATA/system/add-ons/8BitBato"
@@ -68,7 +68,7 @@ main() {
     [[ -d "$USERDATA/system" ]] || fail "Run this on Batocera ($USERDATA/system was not found)."
     python3 -c 'import sys; sys.exit(sys.version_info < (3, 10))' || fail "This needs Python 3.10 or newer."
 
-    local here store
+    local here store new_port=''
     here="$(cd "$(dirname "${BASH_SOURCE[0]:-.}")" && pwd)"
     if [[ ! -f "${BASH_SOURCE[0]:-}" || ! -f "$here/system/add-ons/8BitBato/8bitbato" ]]; then  # run on its own: fetch the rest
         here="$(mktemp -d)"
@@ -98,7 +98,10 @@ main() {
 
     place "$DEST/links/eightbitbato" "$SERVICES/eightbitbato"
     mkdir -p "$PORTS" 2>/dev/null || true  # may be a link to a drive that is unplugged
-    if [[ -d "$PORTS" && ! -e "$CONFIG/ports-off" ]]; then place "$DEST/links/8BitBato.sh" "$PORTS/8BitBato.sh"; fi
+    if [[ -d "$PORTS" && ! -e "$CONFIG/ports-off" ]]; then
+        if [[ ! -e "$PORTS/8BitBato.sh" ]]; then new_port=1; fi
+        place "$DEST/links/8BitBato.sh" "$PORTS/8BitBato.sh"
+    fi
     service enable eightbitbato
     service start eightbitbato
 
@@ -106,7 +109,9 @@ main() {
         bua_register "v$VERSION" "github_release" "rmach89" "8BitBato" "custom" "" "" "" "v$VERSION" || true
     fi
     echo "8BitBato $VERSION is installed."
-    echo "Open it from F1 > Applications, or from Ports (first: Main menu > Game settings > Update gamelists)."
+    if [[ -n "$new_port" ]]; then curl -s -m 5 http://127.0.0.1:1234/reloadgames >/dev/null 2>&1 || true; fi  # shows the Ports entry
+    echo "Open it from F1 > Applications, or from Ports."
+    echo "If it isn't in Ports yet: Main menu > Game settings > Update gamelists."
     # In a store this only makes it offer to restart EmulationStation when it closes.
     if in_store; then killall -9 emulationstation || true; fi
 }
