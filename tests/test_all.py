@@ -501,6 +501,19 @@ class Window(unittest.TestCase):
         self.assertEqual(self.demo.devices["keyboard"].slots, {0x74: bytes((7, 0xE0, 6))})
         self.assertEqual(self.app.changes(), [])
 
+    def test_joystick(self):
+        slots = self.demo.devices["keyboard"].slots
+        self.choose("Joystick")
+        self.choose("W A S D")
+        self.choose("Write to keyboard (4)")
+        self.assertEqual({s: v[2] for s, v in slots.items()}, {0x6F: 0x1A, 0x70: 0x16, 0x6E: 0x04, 0x71: 0x07})
+        self.choose("Joystick")
+        self.choose("Arrow keys")
+        self.choose("Joystick")
+        self.choose("Swap left and right")
+        self.choose("Write to keyboard (4)")
+        self.assertEqual({s: v[2] for s, v in slots.items()}, {0x6F: 0x52, 0x70: 0x51, 0x6E: 0x4F, 0x71: 0x50})
+
     def test_record_macro(self):
         self.app.push(self.ui.KeyScreen(self.app, 0x6D))
         self.choose("Macro")
@@ -526,7 +539,7 @@ class Window(unittest.TestCase):
 
     def test_every_button_can_be_reached_with_the_dpad(self):
         a = self.app
-        screens = [self.ui.KeyScreen(a, 4), self.ui.PickScreen(a, None), self.ui.NameScreen(a), self.ui.ProfilesScreen(a),
+        screens = [self.ui.KeyScreen(a, 4), self.ui.JoystickScreen(a), self.ui.PickScreen(a, None), self.ui.NameScreen(a), self.ui.ProfilesScreen(a),
                    self.ui.ExtrasScreen(a), self.ui.PadScreen(a)]
         for page in self.ui.PadScreen.pages[1:]:
             screens.append(self.ui.PadScreen(a))

@@ -108,6 +108,7 @@ class KeyboardScreen(Screen):
                 items.append(self.key(code, x + 90 + j * 100, 498, 92, letter, RED, PAPER))
         n = len(a.changes())
         items += [
+            Button(1032, 566, 200, 50, "Joystick", lambda: a.push(JoystickScreen(a))),
             Button(48, 640, 260, 56, f"Write to keyboard ({n})" if n else "Nothing to write",
                    a.write if n else None, GREEN if n else GREY, PAPER),
             Button(318, 640, 170, 56, "Undo changes", a.revert if n else None, PANEL if n else GREY),
@@ -139,7 +140,7 @@ class KeyboardScreen(Screen):
         if item and item.tag:
             binding = a.profile.bindings.get(item.tag)
             default = "does nothing until you map it" if item.tag in k.FEATURED else "normal"
-            a.text(f"{k.source_title(item.tag)}: {describe(binding) if binding else default}", 48, 574, 24, INK, width=1180)
+            a.text(f"{k.source_title(item.tag)}: {describe(binding) if binding else default}", 48, 574, 24, INK, width=960)
         else:
             a.text("Choose a key to change what it sends. Blue keys are not written yet.", 48, 574, 22, INK)
         a.text("Mappings apply while the heart light on the keyboard is on.", 48, 606, 18, KEY)
@@ -194,6 +195,48 @@ class KeyScreen(Screen):
     def paint(self):
         b = self.app.profile.bindings.get(self.code)
         self.app.text("Now: " + (describe(b) if b else "normal"), W / 2, 150, 26, INK, "center", 1000)
+
+
+class JoystickScreen(Screen):
+    title = "Joystick"
+
+    def pick(self, keys):
+        p.set_stick(self.app.profile, keys)
+        self.done()
+
+    def done(self):
+        self.app.home()
+        self.app.note = "Now choose Write to keyboard."
+
+    def swap(self, first, second):
+        bindings = self.app.profile.bindings
+        old = bindings.pop(first, None), bindings.pop(second, None)
+        for source, binding in zip((second, first), old):
+            if binding:
+                bindings[source] = binding
+        self.done()
+
+    def build(self):
+        a, (up, down, left, right) = self.app, k.STICK
+        used = [source in a.profile.bindings for source in k.STICK]
+
+        def flip(first, second, on):
+            return (lambda: self.swap(first, second)) if on else None
+        return grid([
+            ("Back", a.pop, PANEL, INK),
+            ("Arrow keys", lambda: self.pick("arrows"), GREEN, PAPER),
+            ("W A S D", lambda: self.pick("wasd"), GREEN, PAPER),
+            ("Swap left and right", flip(left, right, any(used[2:])), PANEL if any(used[2:]) else GREY, INK),
+            ("Swap up and down", flip(up, down, any(used[:2])), PANEL if any(used[:2]) else GREY, INK),
+        ], 340, 260, 600, 64, 1, 12, 24)
+
+    def paint(self):
+        a = self.app
+        a.text("Put the Super Stick's double plug in jacks X and Y, then choose what it sends.", W / 2, 130, 24, INK, "center", 1000)
+        sends = [a.profile.bindings.get(source) for source in k.STICK]
+        if any(sends):
+            a.text("Now: " + ", ".join(f"{way} sends {b.summary() if b else 'nothing'}" for way, b in
+                                       zip(("up", "down", "left", "right"), sends)), W / 2, 190, 22, KEY, "center", 1100)
 
 
 class CaptureScreen(Screen):

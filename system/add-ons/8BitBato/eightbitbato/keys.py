@@ -22,6 +22,11 @@ JACKS: tuple[tuple[str, int, int, bool], ...] = (
     ("Y", 0x6E, 0x6F, False),
 )
 
+# The Super Stick with its double plug in jacks X and Y: up, down, left, right.
+# Seen on a real Retro 87.
+STICK = (0x6F, 0x70, 0x6E, 0x71)
+STICK_SENDS = {"arrows": (0x52, 0x51, 0x50, 0x4F), "wasd": (0x1A, 0x16, 0x04, 0x07)}
+
 ONBOARD: tuple[tuple[str, int], ...] = (
     ("Super A", 0x6D),
     ("Super B", 0x6C),

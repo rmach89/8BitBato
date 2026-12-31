@@ -8,6 +8,7 @@
   8bitbato map KEY TARGET               map caps_lock "left ctrl" / map "super a" f13 / map f12 "volume up"
   8bitbato macro KEY NAME STEP...       macro f5 copy ctrl+c delay:50 ctrl+v   (--repeat N)
   8bitbato reset KEY                    make a key normal again
+  8bitbato joystick arrows|wasd         what the Super Stick in jacks X and Y sends
   8bitbato name NAME                    rename the profile on the keyboard
   8bitbato erase --yes                  remove the whole profile (a backup is kept)
   8bitbato save FILE | load FILE        profile to and from a file
@@ -174,7 +175,7 @@ def run(argv: list[str], service: Service) -> None:
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--repeat", type=int, default=1)
     o = parser.parse_intermixed_args(argv)
-    need = {"map": 2, "reset": 1, "name": 1, "save": 1, "load": 1}.get(o.command)
+    need = {"map": 2, "reset": 1, "joystick": 1, "name": 1, "save": 1, "load": 1}.get(o.command)
     if need is not None and len(o.args) != need or o.command == "macro" and len(o.args) < 3:
         raise ValueError(f"See 8bitbato --help for how to use {o.command}.")
     if o.command == "status":
@@ -201,6 +202,10 @@ def run(argv: list[str], service: Service) -> None:
     elif o.command == "reset":
         code = source(o.args[0])
         change(service, lambda new: new.bindings.pop(code, None))
+    elif o.command == "joystick":
+        if o.args[0] not in k.STICK_SENDS:
+            raise ValueError("Use: 8bitbato joystick arrows, or 8bitbato joystick wasd.")
+        change(service, lambda new: p.set_stick(new, o.args[0]))
     elif o.command == "name":
         if not o.args[0].strip():
             raise ValueError("A profile needs a name. To remove it, use: 8bitbato erase --yes")

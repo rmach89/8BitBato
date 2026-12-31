@@ -92,6 +92,14 @@ class Profile:
         return Profile(self.name, dict(self.bindings))
 
 
+def set_stick(profile: Profile, keys: str) -> None:
+    """Makes the joystick send "arrows" or "wasd"."""
+    from .keys import STICK, STICK_SENDS
+
+    for source, usage in zip(STICK, STICK_SENDS[keys]):
+        profile.bindings[source] = Binding("key", usage=usage)
+
+
 def encode_text(text: str) -> bytes:
     if "\x00" in text:
         raise ProfileError("The name cannot contain a null character.")

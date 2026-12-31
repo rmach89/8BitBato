@@ -29,9 +29,13 @@ Your settings stay. A copy installed from BUA or SBUA is updated and removed the
 bash /userdata/system/add-ons/8BitBato/uninstall.sh
 ```
 
-> **Not yet tried on real hardware by this project.** Its tests use pretend devices. The keyboard, mouse and Pro 2
-> messages come from other open projects, and firmware updates follow Linux's `fwupd` (see [Credits](#credits-and-licence)).
-> The controller profiles are checked against Batocera's own files.
+> **What has been tried on real gear:** a Retro 87 (C64 edition) by USB cable: reading, changing and restoring keys, the
+> small A and B keys, Super Buttons in jack A, and the Super Stick. An Ultimate 3-mode was recognised
+> over Bluetooth, but its buttons weren't checked. Nothing else has been tried: the tests use pretend devices, the
+> mouse and Pro 2 messages come from other open projects, and firmware updates follow Linux's `fwupd` (see
+> [Credits](#credits-and-licence)). The controller profiles are checked against Batocera's own files.
+
+![8BitBato on a real Batocera, with a Retro 87, Super Stick and Super Buttons](docs/real/photo.jpg)
 
 ## What it does
 
@@ -63,12 +67,26 @@ You can use the app with a controller (bottom button chooses, right button goes 
 | | |
 |---|---|
 | Keys | Any key can send another key, one of Ctrl/Shift/Alt/Super plus a key, F13-F24, a media key, or a mouse click (no one has reported trying clicks yet) |
-| Super Buttons | The red A and B, and pads on all four jacks (A, B, X, Y) |
+| Super Buttons | The small A and B keys (red on some editions), and pads on all four jacks (A, B, X, Y) |
 | Macros | Recorded as you type, up to 200 steps, repeated up to 99 times |
 | Volume knob, game lock | How far each knob click goes, and blocking Super, Alt+Tab and Alt+F4 |
 | Profiles | As many as you like, in `/userdata/system/configs/8bitbato/profiles` |
 | Backups | The keyboard's profile is saved before every change; the last 30 are kept |
 | R8 mouse | By cable: polling rate, DPI step, and F13-F24 on the two right-side buttons. By receiver: polling rate |
+
+### Super Stick
+
+Put its double plug in jacks X and Y, then choose **Joystick** on the Keyboard tab and pick arrow keys or WASD. If two
+directions come out the wrong way round, choose *Swap left and right* or *Swap up and down*.
+
+| Direction | Key in the app |
+|---|---|
+| Up | Jack Y, B |
+| Down | Jack X, A |
+| Left | Jack Y, A |
+| Right | Jack X, B |
+
+### Good to know
 
 Every write is read back and compared. The keyboard's and mouse's own firmware can't be updated here: there is no known
 way to recover from a failed update.
@@ -117,16 +135,12 @@ starts only after you confirm.
 - Charge the controller first and don't unplug it during the update. If an update is cut off, open the same screen and
   choose *Finish the update*: the part of the controller that takes updates is not overwritten.
 
-### Super Stick
-
-Nobody has published which button codes the Super Stick uses. To find out, plug it in, map the eight jack buttons to
-1 to 8, turn the heart light on, and see what each direction types.
-
 ### Commands
 
 `8bitbato --help` lists them. For example:
 
     8bitbato map "jack a a" f13
+    8bitbato joystick arrows
     8bitbato macro f5 copy ctrl+c delay:50 ctrl+v
     8bitbato lock super alt+tab
     8bitbato pad
